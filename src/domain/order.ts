@@ -4,8 +4,8 @@
 // Verweise sind aufgelöst, der Steckbrief liegt bei. Nach der Umsetzung kommt eine Rückmeldung zurück,
 // die Status, erfüllte Kriterien, Notizen und geklärte Ergänzungen in den Katalog überträgt.
 
-import { changedSinceImpl, cmpKey, implSnap, storySentence, uid } from "./model";
-import { BRIEF_FIELDS, PRE_TYPE, PRIO, STATUS, type Attachment, type ImplSnap, type Project, type Req, type Status } from "./types";
+import { changedSinceImpl, cmpKey, implSnap, newReq, nextOrder, storySentence, uid } from "./model";
+import { BRIEF_FIELDS, PRE_TYPE, PRIO, STATUS, type Attachment, type ImplSnap, type Prio, type Project, type Req, type Status, type Story } from "./types";
 import { liveReqs, menuIndex, partsOf, withParts } from "./view";
 
 export const ORDER_FORMAT = "anforderungskatalog-auftrag-v1";
@@ -209,6 +209,30 @@ export interface FeedbackItem {
   /** geklärte Ergänzungen aus den Rückfragen */
   update?: { description?: string; addCriteria?: string[] };
 }
+/**
+ * Neue Anforderung, die Claude vorschlägt (etwa aus einem Entwurf). Verweise gehen über Namen,
+ * weil Claude die Kennungen im Katalog nicht kennt. Die REQ-Nummer vergibt der Katalog.
+ */
+export interface FeedbackNewReq {
+  /** vorläufige Kennung im Entwurf, z. B. BR-03; nur für Verweise innerhalb der Datei */
+  ref: string;
+  title: string;
+  /** Name des Frontends */
+  frontend: string;
+  /** Namen weiterer betroffener Frontends */
+  also: string[];
+  /** Menüpfad, Namen mit " / " getrennt */
+  menuPath: string;
+  prio: Prio;
+  desc: string;
+  story: Story;
+  criteria: string[];
+  /** Name der Version und der Phase; eine fehlende Phase wird in der Version angelegt */
+  version: string;
+  phase: string;
+  /** vorläufige Kennungen der Anforderungen, auf denen diese aufbaut; erscheinen als Satz in der Beschreibung */
+  after: string[];
+}
 export interface Feedback {
   format: typeof FEEDBACK_FORMAT;
   orderId: string;
@@ -216,19 +240,44 @@ export interface Feedback {
   createdAt?: string;
   summary?: string;
   items: FeedbackItem[];
+  /** fehlt bei älteren Rückmeldungen */
+  newRequirements?: FeedbackNewReq[];
 }
+
+const PRIO_NAMES: Record<string, Prio> = { m: "M", must: "M", s: "S", should: "S", c: "C", could: "C", w: "W", "won't": "W", "won’t": "W", wont: "W" };
 
 export function parseFeedback(raw: unknown): Feedback {
   const j = raw as Record<string, unknown>;
-  if (!j || typeof j !== "object" || j.format !== FEEDBACK_FORMAT || !Array.isArray(j.items)) throw new Error("Datei ist keine Rückmeldung.");
+  if (!j || typeof j !== "object" || j.format !== FEEDBACK_FORMAT || !(Array.isArray(j.items) || Array.isArray(j.newRequirements))) throw new Error("Datei ist keine Rückmeldung.");
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const newRequirements = (Array.isArray(j.newRequirements) ? (j.newRequirements as Record<string, unknown>[]) : [])
+    .filter((x) => x && typeof x === "object" && str(x.title))
+    .map((x, i): FeedbackNewReq => {
+      const st = (x.story && typeof x.story === "object" ? x.story : {}) as Record<string, unknown>;
+      return {
+        ref: str(x.ref) || "#" + (i + 1),
+        title: str(x.title),
+        frontend: str(x.frontend),
+        also: strs(x.also).map((t) => t.trim()),
+        menuPath: str(x.menuPath),
+        prio: PRIO_NAMES[str(x.priority ?? x.prio).toLowerCase()] ?? "S",
+        desc: typeof x.description === "string" ? x.description.trim() : "",
+        story: { role: str(st.role), goal: str(st.goal), benefit: str(st.benefit) },
+        criteria: strs(x.criteria).map((t) => t.trim()).filter(Boolean),
+        version: str(x.version),
+        phase: str(x.phase),
+        after: strs(x.after),
+      };
+    });
   return {
     format: FEEDBACK_FORMAT,
     orderId: typeof j.orderId === "string" ? j.orderId : "",
     projectId: typeof j.projectId === "string" ? j.projectId : "",
     createdAt: typeof j.createdAt === "string" ? j.createdAt : undefined,
     summary: typeof j.summary === "string" ? j.summary : undefined,
-    items: (j.items as Record<string, unknown>[])
+    newRequirements,
+    items: ((Array.isArray(j.items) ? j.items : []) as Record<string, unknown>[])
       .filter((x) => x && typeof x === "object" && typeof x.id === "string")
       .map((x) => {
         const u = (x.update && typeof x.update === "object" ? x.update : {}) as Record<string, unknown>;
@@ -263,12 +312,67 @@ export interface FeedbackChange {
   descChanged: boolean;
   note: string;
 }
+export interface NewReqPlan {
+  n: FeedbackNewReq;
+  /** gibt es schon (gleicher Titel im selben Frontend): wird übersprungen */
+  exists: string | null;
+  feId: string;
+  feName: string;
+  alsoIds: string[];
+  menuId: string | null;
+  /** gefundener Menüpfad, leer = ohne Menüpunkt */
+  menuFound: string;
+  versionId: string | null;
+  /** gefundene Phase oder null; newPhase = wird in der Version angelegt */
+  phaseId: string | null;
+  newPhase: string | null;
+  /** „V1.0 · Phase 4 …“ oder „nicht eingeplant“ */
+  where: string;
+}
 export interface FeedbackPreview {
   /** passt die Rückmeldung zu diesem Projekt? */
   projectOk: boolean;
   changes: FeedbackChange[];
   /** Einträge, deren Anforderung es nicht (mehr) gibt */
   unknown: string[];
+  added: NewReqPlan[];
+}
+
+const norm = (t: string) => t.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** Wohin kämen die neuen Anforderungen? Ändert nichts am Projekt. */
+export function planNewReqs(p: Project, list: FeedbackNewReq[]): NewReqPlan[] {
+  const ix = menuIndex(p);
+  const live = liveReqs(p);
+  return list.map((n) => {
+    const fe = p.frontends.find((f) => norm(f.name) === norm(n.frontend)) ?? p.frontends[0];
+    // Menüpfad Schritt für Schritt suchen; es gilt der tiefste gefundene Punkt.
+    let menuId: string | null = null;
+    let list2 = ix.roots(fe.id);
+    for (const seg of n.menuPath.split(" / ").map(norm).filter(Boolean)) {
+      const hit = list2.find((m) => norm(m.name) === seg);
+      if (!hit) break;
+      menuId = hit.id;
+      list2 = ix.kids(hit.id);
+    }
+    const v = p.versions.find((x) => norm(x.name) === norm(n.version)) ?? null;
+    const ph = v && n.phase ? (v.phases.find((x) => norm(x.name) === norm(n.phase)) ?? null) : null;
+    const newPhase = v && n.phase && !ph ? n.phase : null;
+    const dup = live.find((r) => r.fe === fe.id && norm(r.title) === norm(n.title));
+    return {
+      n,
+      exists: dup ? dup.key : null,
+      feId: fe.id,
+      feName: fe.name,
+      alsoIds: p.frontends.filter((f) => f.id !== fe.id && n.also.some((a) => norm(a) === norm(f.name))).map((f) => f.id),
+      menuId,
+      menuFound: menuId ? ix.pathOf(menuId) : "",
+      versionId: v?.id ?? null,
+      phaseId: ph?.id ?? null,
+      newPhase,
+      where: v ? v.name + " · " + (ph?.name ?? newPhase ?? "ohne Phase") : "nicht eingeplant",
+    };
+  });
 }
 
 /** Was würde die Rückmeldung ändern? Ändert nichts am Projekt. */
@@ -298,7 +402,7 @@ export function previewFeedback(p: Project, f: Feedback): FeedbackPreview {
     });
   }
   changes.sort((a, b) => cmpKey(a.key, b.key));
-  return { projectOk: f.projectId === p.id, changes, unknown };
+  return { projectOk: f.projectId === p.id, changes, unknown, added: planNewReqs(p, f.newRequirements ?? []) };
 }
 
 /**
@@ -329,6 +433,42 @@ export function applyFeedback(p: Project, f: Feedback, now = Date.now()): number
     if (it.status === "review") r.impl = { at: now, order: f.orderId, note, snap: implSnap(r) };
     // Die Notiz steht zusätzlich im Verlauf, damit sie auch bei „teilweise“ oder „nicht begonnen“ sichtbar bleibt.
     if (note) r.history.unshift({ date: new Date(now).toISOString(), from: "Rückmeldung", to: STATUS[r.status].label + ": " + note });
+  }
+  // Neue Anforderungen: fehlende Phasen anlegen, dann anlegen in Reihenfolge der Datei.
+  const plans = planNewReqs(p, f.newRequirements ?? []).filter((x) => !x.exists);
+  const phaseIds = new Map<string, string>();
+  for (const x of plans) {
+    if (!x.newPhase || !x.versionId) continue;
+    const k = x.versionId + "|" + norm(x.newPhase);
+    if (phaseIds.has(k)) continue;
+    const v = p.versions.find((y) => y.id === x.versionId)!;
+    const id = uid("p");
+    v.phases.push({ id, name: x.newPhase, o: nextOrder(v.phases), u: 0 });
+    phaseIds.set(k, id);
+  }
+  const keys = new Map<string, string>();
+  const made: [Req, FeedbackNewReq][] = [];
+  plans.forEach((x, i) => {
+    const r = newReq(p, x.menuId, x.feId, now + i);
+    r.title = x.n.title;
+    r.also = x.alsoIds;
+    r.prio = x.n.prio;
+    r.desc = x.n.desc;
+    r.story = { ...x.n.story };
+    r.criteria = x.n.criteria.map((t) => ({ id: uid("c"), text: t, done: false }));
+    r.versionId = x.versionId;
+    r.phaseId = x.phaseId ?? (x.newPhase && x.versionId ? (phaseIds.get(x.versionId + "|" + norm(x.newPhase)) ?? null) : null);
+    r.history.unshift({ date: new Date(now).toISOString(), from: "Rückmeldung", to: "Angelegt aus " + x.n.ref + (f.orderId ? " (" + f.orderId + ")" : "") });
+    keys.set(x.n.ref, r.key);
+    made.push([r, x.n]);
+    n++;
+  });
+  // Abhängigkeiten als Satz in der Beschreibung, mit den neuen REQ-Nummern.
+  for (const [r, x] of made) {
+    const refs = x.after.map((a) => keys.get(a) ?? a);
+    if (refs.length) r.desc = (r.desc ? r.desc + "\n\n" : "") + "Baut auf: " + refs.join(", ");
+    r.desc = r.desc.replace(/\b[A-Z]{2,3}-\d{2}\b/g, (m) => keys.get(m) ?? m);
+    for (const c of r.criteria) c.text = c.text.replace(/\b[A-Z]{2,3}-\d{2}\b/g, (m) => keys.get(m) ?? m);
   }
   return n;
 }

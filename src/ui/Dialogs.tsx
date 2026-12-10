@@ -3,7 +3,7 @@
 import { useRef, useState } from "preact/hooks";
 import type { Store } from "../app/store";
 import { planOrder, previewFeedback } from "../domain/order";
-import { BRIEF_FIELDS, STATUS, type Project } from "../domain/types";
+import { BRIEF_FIELDS, PRIO, STATUS, type Project } from "../domain/types";
 import { liveReqs, trashedReqs } from "../domain/view";
 import { randomPassword } from "../storage/crypto";
 import { DEFAULT_REPO } from "../storage/github";
@@ -360,7 +360,9 @@ function FeedbackPreviewBox({ s, p }: { s: Store; p: Project }) {
   const f = s.ui.feedback!;
   const pre = previewFeedback(p, f);
   const leer = (c: (typeof pre.changes)[number]) => !c.statusTo && !c.criteriaTested.length && !c.criteriaReopened.length && !c.criteriaAdded.length && !c.descChanged && !c.note;
-  const nothing = pre.changes.every(leer);
+  const fresh = pre.added.filter((x) => !x.exists);
+  const nothing = pre.changes.every(leer) && fresh.length === 0;
+  const newPhases = [...new Set(fresh.filter((x) => x.newPhase).map((x) => x.where))];
   return (
     <div class="vbox">
       <span style="font-weight:600">Vorschau der Rückmeldung {f.orderId && <span class="mono dim">{f.orderId}</span>}</span>
@@ -393,6 +395,23 @@ function FeedbackPreviewBox({ s, p }: { s: Store; p: Project }) {
         </div>
       ))}
       {pre.unknown.length > 0 && <span class="small warn">Nicht gefunden und übersprungen: {pre.unknown.join(", ")}</span>}
+      {pre.added.length > 0 && (
+        <div class="fb-row">
+          <span style="font-weight:600">
+            Neue Anforderungen: {fresh.length}
+            {fresh.length < pre.added.length ? " (" + (pre.added.length - fresh.length) + " schon vorhanden)" : ""}
+          </span>
+          {newPhases.length > 0 && <span class="small">Neue Phase wird angelegt: {newPhases.join(", ")}</span>}
+          <ul class="small">
+            {pre.added.map((x) => (
+              <li key={x.n.ref} class={x.exists ? "dim" : ""}>
+                <span class="mono muted">{x.n.ref}</span> {x.n.title} · <span class="muted">{PRIO[x.n.prio].label}</span> · {x.feName} › {x.menuFound || <span class="warn">ohne Menüpunkt</span>} · {x.where} · {x.n.criteria.length} Kriterien
+                {x.exists && " – schon vorhanden als " + x.exists + ", wird übersprungen"}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div class="hrow">
         <button type="button" class="btn primary" disabled={!pre.projectOk || nothing} onClick={() => s.applyFeedback()}>
           Übernehmen
