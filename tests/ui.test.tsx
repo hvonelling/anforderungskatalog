@@ -24,6 +24,15 @@ const type = (el: HTMLInputElement | HTMLTextAreaElement, v: string) =>
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 const req = (key: string) => store.project!.reqs.find((r) => r.key === key)!;
+/** Bereich in der Hauptnavigation wählen: „Gesamt“ oder ein Frontend */
+const nav = (name: string) => click($$(".mainnav .navitem").find((e) => e.firstChild?.textContent === name)!);
+const choose = (el: HTMLSelectElement, v: string) =>
+  act(() => {
+    el.value = v;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+const menuId = (name: string) => store.project!.menu.find((m) => m.name === name)!.id;
+const openMenuDialog = () => click(byText(".menu-pick button", "Menüpunkte verwalten"));
 
 beforeAll(async () => {
   store.blobs = memoryBlobs();
@@ -50,13 +59,16 @@ describe("Oberfläche", () => {
     expect($$(".row").length).toBe(11);
   });
 
-  it("filtert über Menübaum, Priorität und Suche", async () => {
-    await click(byText(".node", "Konto"));
+  it("filtert über Menüpunkt, Priorität und Suche", async () => {
+    expect($$(".subbar .tab").map((t) => t.textContent)).toEqual(["Übersicht", "Prozesse", "Alle Anforderungen", "Voraussetzungen"]);
+    await nav("Kundenfrontend");
+    expect($$(".subbar .tab").map((t) => t.textContent)).toEqual(["Liste", "Board", "Tabelle"]);
+    await choose($(".menu-pick select") as HTMLSelectElement, menuId("Konto"));
     expect($$(".row").length).toBe(5);
     await click(byText(".filters .chip", "M"));
     expect($$(".row").length).toBe(2);
     await click($$(".filters .set")[0].querySelector(".chip")!);
-    await click($(".node.all")!);
+    await choose($(".menu-pick select") as HTMLSelectElement, "");
     await type($(".search input") as HTMLInputElement, "pdf");
     expect($$(".row").length).toBe(1);
     await type($(".search input") as HTMLInputElement, "");
@@ -115,7 +127,7 @@ describe("Oberfläche", () => {
     expect($(".drawer")).toBeNull();
     expect($$(".row").length).toBe(10);
     expect(text()).toContain("Papierkorb · 1");
-    await click(byText(".side-foot button", "Papierkorb"));
+    await click(byText(".sub-actions button", "Papierkorb"));
     expect($(".dialog")!.textContent).toContain("REQ-008");
     await click(byText(".dialog button", "Wiederherstellen"));
     expect($$(".row").length).toBe(11);
@@ -145,7 +157,9 @@ describe("Oberfläche", () => {
   });
 
   it("pflegt Versionen, Phasen und Menüpunkte", async () => {
-    await click(byText(".actions button", "Versionen"));
+    await nav("Gesamt");
+    expect(store.view).toBe("uebersicht");
+    await click(byText(".sub-actions button", "Versionen"));
     await click(byText(".dialog button", "+ Version"));
     expect(store.project!.versions.length).toBe(3);
     const v1 = store.project!.versions[0];
@@ -155,11 +169,14 @@ describe("Oberfläche", () => {
     expect(store.project!.reqs.filter((r) => r.history[0]?.to === "Nicht eingeplant").length).toBe(before);
     await click($(".dialog-head .icon-btn")!);
 
-    await click(byText(".side-head button", "+ Menü"));
+    await nav("Kundenfrontend");
+    await openMenuDialog();
+    await click(byText(".dialog .side-head button", "+ Menü"));
     const input = $(".tree input") as HTMLInputElement;
     await type(input, "Hilfe");
     await act(() => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(store.project!.menu.at(-1)!.name).toBe("Hilfe");
+    await click($(".dialog-head .icon-btn")!);
     const konto = store.project!.menu.find((m) => m.name === "Konto")!;
     await act(() => store.removeMenu(konto.id));
     expect(store.project!.menu.some((m) => m.name === "Profil")).toBe(false);
@@ -167,7 +184,8 @@ describe("Oberfläche", () => {
   });
 
   it("zeigt das Lastenheft der Version", async () => {
-    await click(byText(".actions button", "Lastenheft"));
+    await nav("Gesamt");
+    await click(byText(".sub-actions button", "Lastenheft"));
     const paper = $(".paper")!;
     expect(paper.textContent).toContain("Kundenportal (Beispiel)");
     expect(paper.textContent).toContain("Version v1.0");
@@ -233,18 +251,19 @@ describe("Oberfläche", () => {
     await click(byText(".dialog button", "Ja, als Frontends übernehmen"));
     expect($(".dialog")).toBeNull();
     expect(store.project!.frontends.map((f) => f.name)).toEqual(["Admin", "Kunde"]);
-    expect($$(".fe-tabs .chip").map((c) => c.textContent)).toEqual(["Alle", "Admin", "Kunde", "+"]);
-    expect($$(".fe-head").map((c) => c.firstElementChild!.textContent)).toEqual(["Admin", "Kunde"]);
+    expect($$(".mainnav .navitem").map((c) => c.firstChild!.textContent)).toEqual(["Gesamt", "Admin", "Kunde", "+"]);
+    expect($$(".mainnav .fe-pick option").map((c) => c.textContent)).toEqual(["Gesamt", "Admin", "Kunde"]);
+    expect($$(".group-head").map((c) => c.textContent)).toEqual(["BenutzerAdmin1", "VerträgeKunde2"]);
     expect($$(".row").length).toBe(3);
     // Die Frage kommt nach einem Neustart nicht wieder.
     expect(new Store().project!.feAsked).toBe(true);
   });
 
   it("filtert über die Frontend-Reiter und pflegt Frontends", async () => {
-    await click(byText(".fe-tabs .chip", "Kunde"));
+    await nav("Kunde");
     expect($$(".row").length).toBe(2);
     expect($(".filters .scope b")!.textContent).toContain("Kunde");
-    expect($$(".tree .node").map((n) => n.querySelector(".grow")!.textContent)).toEqual(["Alles in Kunde", "Verträge"]);
+    expect($$(".menu-pick option").map((n) => n.textContent)).toEqual(["Alles in Kunde (2)", "Verträge"]);
     // Neue Anforderung landet im gewählten Frontend.
     await click(byText(".actions button", "+ Anforderung"));
     const kunde = store.project!.frontends[1].id;
@@ -254,15 +273,16 @@ describe("Oberfläche", () => {
     await click(byText(".drawer .hrow .chip", "Admin"));
     expect(store.project!.reqs.at(-1)!.also).toEqual([store.project!.frontends[0].id]);
     await click($(".drawer-head .icon-btn")!);
-    await click(byText(".fe-tabs .chip", "Admin"));
+    await nav("Admin");
     expect($$(".row").map((r) => r.querySelector(".title")!.textContent)).toEqual(["Benutzer anlegen", "Ticket melden"]);
     // Frontend anlegen, benennen, löschen
-    await click(byText(".fe-tabs .chip", "+"));
-    const input = $(".fe-tabs input") as HTMLInputElement;
+    await click($(".mainnav .navitem.add")!);
+    const input = $(".mainnav input") as HTMLInputElement;
     await type(input, "Dienstleister 1");
     await act(() => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(store.project!.frontends.map((f) => f.name)).toEqual(["Admin", "Kunde", "Dienstleister 1"]);
-    await click(byText(".side-head button", "+ Menü"));
+    await openMenuDialog();
+    await click(byText(".dialog .side-head button", "+ Menü"));
     const neu = store.project!.menu.at(-1)!;
     expect(neu.fe).toBe(store.project!.frontends[2].id);
     await act(() => store.commitMenu());
@@ -270,6 +290,7 @@ describe("Oberfläche", () => {
     globalThis.confirm = () => true;
     await click(byText(".fe-actions button", "Löschen"));
     globalThis.confirm = orig;
+    expect($(".dialog")).toBeNull();
     expect(store.project!.frontends.map((f) => f.name)).toEqual(["Admin", "Kunde"]);
     // Der Menüpunkt des gelöschten Frontends hängt jetzt unter „Dienstleister 1“ im ersten Frontend.
     const host = store.project!.menu.find((m) => m.name === "Dienstleister 1")!;
@@ -278,7 +299,8 @@ describe("Oberfläche", () => {
   });
 
   it("färbt Menüpunkte und zeigt die Farbe in Liste, Board und Tabelle", async () => {
-    await click(byText(".fe-tabs .chip", "Alle"));
+    await nav("Kunde");
+    await openMenuDialog();
     await click(byText(".tree .node", "Verträge"));
     await click($(".node.on button[title='Farbe wählen']")!);
     expect($$(".palette .swatch").length).toBe(9);
@@ -301,6 +323,7 @@ describe("Oberfläche", () => {
     await click($(".node.on button[title='Farbe wählen']")!);
     await click($(".palette .swatch.c-rot")!);
     await click($(".node.all")!);
+    await click($(".dialog-head .icon-btn")!);
   });
 
   it("bildet Teilanforderungen und warnt bei Erledigt trotz offener Teile", async () => {
@@ -339,6 +362,8 @@ describe("Oberfläche", () => {
   });
 
   it("zeigt die User Story verständlich und das Lastenheft je Frontend", async () => {
+    await nav("Gesamt");
+    await click(byText(".tab", "Alle Anforderungen"));
     await click(byText(".row", "Benutzer anlegen"));
     const story = $(".drawer .story")!;
     expect(story.textContent).toContain("Wer?");
@@ -349,7 +374,7 @@ describe("Oberfläche", () => {
     await type(inputs[1], "Benutzer anlegen");
     await type(inputs[2], "neue Kollegen sofort arbeiten können");
     expect($(".drawer .story-out")!.textContent).toBe("Als Admin möchte ich Benutzer anlegen, damit neue Kollegen sofort arbeiten können.");
-    await click(byText(".actions button", "Lastenheft"));
+    await click(byText(".sub-actions button", "Lastenheft"));
     expect($$(".paper .fe-title").map((e) => e.textContent)).toEqual(["Admin", "Kunde"]);
     await click(byText(".report-bar .chip", "Kunde"));
     expect($$(".paper .fe-title").length).toBe(0);
@@ -434,5 +459,41 @@ describe("Oberfläche", () => {
     expect((byText(".dialog button", "Übernehmen") as HTMLButtonElement).disabled).toBe(true);
     await click(byText(".dialog button", "Verwerfen"));
     await click($(".dialog-head .icon-btn")!);
+  });
+
+  it("legt einen Prozess über zwei Frontends an und regelt die Übergabe", async () => {
+    await nav("Gesamt");
+    await click(byText(".tab", "Prozesse"));
+    expect(text()).toContain("Ein Prozess zeigt");
+    await click(byText(".btn", "+ Prozess anlegen"));
+    await type($(".proc-name") as HTMLInputElement, "Vertrag freischalten");
+    const add = () => $(".proc-steps select[aria-label^='Anforderung als Schritt']") as HTMLSelectElement;
+    const kunde = store.project!.reqs.find((r) => r.title === "Vertrag kündigen")!;
+    const admin = store.project!.reqs.find((r) => r.title.startsWith("Benutzer anlegen"))!;
+    await choose(add(), kunde.id);
+    await choose(add(), admin.id);
+    const pr = store.project!.processes[0];
+    expect(pr).toMatchObject({ name: "Vertrag freischalten", steps: [kunde.id, admin.id] });
+    expect($$(".lane-name").map((e) => e.textContent)).toEqual(["Admin", "Kunde"]);
+    expect($(".ho-chip.miss")!.textContent).toBe("Übergabe fehlt");
+    expect($(".proc-pic .badge")!.textContent).toContain("Lücke");
+    // Übergabe regeln: am Pfeil steht die Anforderung, die Lücke ist weg.
+    const ticket = store.project!.reqs.find((r) => r.title === "Ticket melden")!;
+    await choose($(".ho-row select") as HTMLSelectElement, ticket.id);
+    expect(store.project!.processes[0].handovers[kunde.id + ">" + admin.id]).toBe(ticket.id);
+    expect($(".ho-chip")!.textContent).toBe(ticket.key);
+    // Reihenfolge ändern, Schritt im Bild wählen und die Anforderung öffnen
+    await click($$(".step-acts button[aria-label='Nach unten']")[0]);
+    expect(store.project!.processes[0].steps).toEqual([admin.id, kunde.id]);
+    expect(store.project!.processes[0].handovers).toEqual({});
+    await click(byText(".pbox", kunde.key));
+    await click(byText(".proc-sel button", "Anforderung öffnen"));
+    expect($(".drawer")!.textContent).toContain("Vertrag freischalten · Schritt 2 von 2");
+    await click($(".drawer-head .icon-btn")!);
+    // Am Handy nur ansehen
+    await act(() => store.set({ mobile: true }));
+    expect($(".proc-steps select")).toBeNull();
+    expect($(".step-acts")).toBeNull();
+    await act(() => store.set({ mobile: false }));
   });
 });

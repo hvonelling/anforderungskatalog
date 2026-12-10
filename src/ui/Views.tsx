@@ -4,6 +4,7 @@ import { useState } from "preact/hooks";
 import type { Store } from "../app/store";
 import { PRIO, PRIOS, STATUS, STATUSES, type PreType, type Project, type Req } from "../domain/types";
 import { boardColumns, GAPS, groupByMenu, liveReqs, overview, reqInfo, sortTable, tableHeaders, type MenuIndex, type Progress, type ReqInfo } from "../domain/view";
+import { processInfo } from "../domain/process";
 import { Check, Chip, PrioBadge, StatusDot, val } from "./parts";
 
 interface Props {
@@ -444,6 +445,7 @@ const Legend = () => (
 
 export function OverviewView({ s, p }: { s: Store; p: Project }) {
   const o = overview(p);
+  const procGaps = p.processes.reduce((n, x) => n + processInfo(p, x).gapCount, 0);
   return (
     <div class="overview">
       <div class="kpis">
@@ -479,6 +481,11 @@ export function OverviewView({ s, p }: { s: Store; p: Project }) {
             {o.prereqs.done}/{o.prereqs.total}
           </b>
           <span class="small dim">erfüllt</span>
+        </div>
+        <div class="kpi link" onClick={() => s.set({ view: "prozesse" })} title="Prozesse zeigen">
+          <span class="label">Prozesse</span>
+          <b>{p.processes.length}</b>
+          <span class={"small " + (procGaps ? "warn" : "dim")}>{p.processes.length ? (procGaps ? procGaps + " Lücken" : "ohne Lücken") : "noch keine"}</span>
         </div>
       </div>
 

@@ -1,13 +1,14 @@
-// Menüstruktur: Frontends als Reiter, darunter der Menübaum mit Anlegen, Umbenennen, Färben und Löschen.
+// Menüstruktur eines Frontends: Auswahl in der Unterleiste, Pflege im Dialog „Menüpunkte verwalten“
+// (Anlegen, Umbenennen, Färben, Löschen). Dazu Umbenennen und Löschen des Frontends selbst.
 
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { Store } from "../app/store";
 import { COLOR_LABEL, COLORS, type MenuNode, type Project } from "../domain/types";
-import { inFrontend, liveReqs, trashedReqs, type MenuIndex } from "../domain/view";
-import { stop, val } from "./parts";
+import { inFrontend, liveReqs, type MenuIndex } from "../domain/view";
+import { Dialog, stop, val } from "./parts";
 
-function EditInput({ s, onCommit, onCancel }: { s: Store; onCommit: () => void; onCancel: () => void }) {
+export function EditInput({ s, onCommit, onCancel }: { s: Store; onCommit: () => void; onCancel: () => void }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     ref.current?.focus();
@@ -17,7 +18,7 @@ function EditInput({ s, onCommit, onCancel }: { s: Store; onCommit: () => void; 
     <input
       ref={ref}
       class="field grow"
-      style="padding:2px 6px;border-color:var(--accent)"
+      style="padding:2px 6px;border-color:var(--gold)"
       value={s.ui.editName}
       onInput={(e) => s.set({ editName: val(e) })}
       onKeyDown={(e) => {
@@ -33,16 +34,47 @@ function EditInput({ s, onCommit, onCancel }: { s: Store; onCommit: () => void; 
   );
 }
 
-export function Sidebar({ s, p, ix }: { s: Store; p: Project; ix: MenuIndex }) {
+/** Auswahlliste der Menüpunkte eines Frontends für die Unterleiste. */
+export function MenuPick({ s, p, ix, fe }: { s: Store; p: Project; ix: MenuIndex; fe: string }) {
+  const live = liveReqs(p);
+  const name = ix.feName(fe);
+  const opts: { id: string; label: string }[] = [];
+  const walk = (list: MenuNode[], depth: number) =>
+    list.forEach((m) => {
+      if (depth > 50) return;
+      opts.push({ id: m.id, label: " ".repeat(depth) + m.name });
+      walk(ix.kids(m.id), depth + 1);
+    });
+  walk(ix.roots(fe), 0);
+  const cur = s.ui.selMenu && ix.byId.get(s.ui.selMenu)?.fe === fe ? s.ui.selMenu : "";
+  return (
+    <div class="menu-pick">
+      <span class="label">Menüpunkt</span>
+      <select class="field" value={cur} aria-label="Menüpunkt wählen" onChange={(e) => s.set({ selMenu: val(e) || null })}>
+        <option value="">Alles in {name} ({live.filter((r) => inFrontend(r, fe)).length})</option>
+        {opts.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <button type="button" class="btn sm quiet only-desk" onClick={() => s.set({ dialog: "menu" })}>
+        Menüpunkte verwalten …
+      </button>
+    </div>
+  );
+}
+
+export function MenuDialog({ s, p, ix }: { s: Store; p: Project; ix: MenuIndex }) {
   const ui = s.ui;
   const selFe = s.selFe;
+  const fe = p.frontends.find((f) => f.id === selFe) ?? null;
   const live = liveReqs(p);
   const countIn = (id: string) => {
     const set = ix.subOf(id);
     return live.filter((r) => r.menuId && set.has(r.menuId)).length;
   };
-  const toList = s.view === "uebersicht" || s.view === "pre" ? "liste" : ui.view;
-  const pick = (id: string | null) => s.set({ selMenu: id, navOpen: false, view: toList, colorMenu: null });
+  const pick = (id: string | null) => s.set({ selMenu: id, colorMenu: null });
   const act = (fn: () => void) => (e: Event) => {
     e.stopPropagation();
     fn();
@@ -101,10 +133,9 @@ export function Sidebar({ s, p, ix }: { s: Store; p: Project; ix: MenuIndex }) {
       if (has && !col) walk(ix.kids(m.id), depth + 1);
     });
 
-  if (selFe) walk(ix.roots(selFe), 0);
+  if (fe) walk(ix.roots(fe.id), 0);
   else
     for (const f of p.frontends) {
-      // Unter „Alle“ steht jedes Frontend als Überschrift über seinem Baum.
       if (ix.multi)
         rows.push(
           <div key={"fe:" + f.id} class="fe-head" onClick={() => s.selectFe(f.id)} title={"Nur " + f.name + " zeigen"}>
@@ -114,81 +145,46 @@ export function Sidebar({ s, p, ix }: { s: Store; p: Project; ix: MenuIndex }) {
         );
       walk(ix.roots(f.id), 0);
     }
-
-  const trash = trashedReqs(p).length;
-  const fe = p.frontends.find((f) => f.id === selFe) ?? null;
   const total = fe ? live.filter((r) => inFrontend(r, fe.id)).length : live.length;
 
   return (
-    <>
-      {ui.mobile && ui.navOpen && <div class="side-veil" onClick={() => s.set({ navOpen: false })} />}
-      <aside class={"side" + (ui.navOpen ? " open" : "")}>
-        <div class="side-head">
-          <span class="label">Menüstruktur</span>
-          <button type="button" class="btn sm quiet" style="padding:2px 8px" title={"Hauptmenüpunkt hinzufügen" + (ix.multi ? " in " + (fe ?? p.frontends[0]).name : "")} onClick={() => s.addMenu(null)}>
-            + Menü
+    <Dialog title={fe ? "Menüpunkte: " + fe.name : "Menüpunkte"} onClose={() => s.set({ dialog: null, editMenu: null, colorMenu: null })}>
+      {fe && (
+        <div class="fe-actions">
+          <span class="label grow">Frontend „{fe.name}“</span>
+          <button type="button" class="btn sm quiet" onClick={() => s.set({ dialog: null, editFe: fe.id, editName: fe.name })}>
+            Umbenennen
           </button>
-        </div>
-        <div class="fe-tabs" role="tablist" aria-label="Frontends">
           {ix.multi && (
-            <button type="button" role="tab" aria-selected={!selFe} class={"chip" + (selFe ? "" : " on")} onClick={() => s.selectFe(null)}>
-              Alle
+            <button
+              type="button"
+              class="btn sm quiet"
+              onClick={() => {
+                if (confirm("Frontend „" + fe.name + "“ löschen? Menüpunkte und Anforderungen bleiben erhalten und wandern in ein anderes Frontend.")) {
+                  s.deleteFrontend(fe.id);
+                  s.set({ dialog: null });
+                }
+              }}
+            >
+              Löschen
             </button>
           )}
-          {p.frontends.map((f) =>
-            ui.editFe === f.id ? (
-              <EditInput key={f.id} s={s} onCommit={s.commitFe} onCancel={() => s.set({ editFe: null })} />
-            ) : (
-              <button
-                key={f.id}
-                type="button"
-                role="tab"
-                aria-selected={selFe === f.id}
-                class={"chip" + (selFe === f.id ? " on" : "")}
-                title="Doppelklick zum Umbenennen"
-                onClick={() => s.selectFe(f.id)}
-                onDblClick={() => s.set({ editFe: f.id, editName: f.name })}
-              >
-                {f.name}
-              </button>
-            ),
-          )}
-          <button type="button" class="chip" title="Frontend hinzufügen" aria-label="Frontend hinzufügen" onClick={() => s.addFrontend()}>
-            +
-          </button>
         </div>
-        {fe && ui.editFe !== fe.id && (
-          <div class="fe-actions">
-            <button type="button" class="btn sm quiet" onClick={() => s.set({ editFe: fe.id, editName: fe.name })}>
-              Umbenennen
-            </button>
-            {ix.multi && (
-              <button
-                type="button"
-                class="btn sm quiet"
-                onClick={() => {
-                  if (confirm("Frontend „" + fe.name + "“ löschen? Menüpunkte und Anforderungen bleiben erhalten und wandern in ein anderes Frontend.")) s.deleteFrontend(fe.id);
-                }}
-              >
-                Löschen
-              </button>
-            )}
-          </div>
-        )}
-        <div class="tree">
-          <div class={"node all" + (ui.selMenu ? "" : " on")} onClick={() => pick(null)}>
-            <span class="grow cut">{fe ? "Alles in " + fe.name : "Alle Anforderungen"}</span>
-            <span class="mono count">{total}</span>
-          </div>
-          {rows}
+      )}
+      <div class="side-head">
+        <span class="label">Menüstruktur</span>
+        <button type="button" class="btn sm" title="Hauptmenüpunkt hinzufügen" onClick={() => s.addMenu(null)}>
+          + Menü
+        </button>
+      </div>
+      <div class="tree">
+        <div class={"node all" + (ui.selMenu ? "" : " on")} onClick={() => pick(null)}>
+          <span class="grow cut">{fe ? "Alles in " + fe.name : "Alle Anforderungen"}</span>
+          <span class="mono count">{total}</span>
         </div>
-        <div class="side-foot">
-          <span class="grow only-desk">Doppelklick zum Umbenennen</span>
-          <button type="button" class="btn sm quiet" onClick={() => s.set({ dialog: "trash", navOpen: false })}>
-            Papierkorb{trash ? " · " + trash : ""}
-          </button>
-        </div>
-      </aside>
-    </>
+        {rows}
+      </div>
+      <span class="note">Antippen wählt den Menüpunkt für Liste, Board und Tabelle. Doppelklick benennt um, ● wählt eine Farbe.</span>
+    </Dialog>
   );
 }

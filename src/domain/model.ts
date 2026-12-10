@@ -1,6 +1,6 @@
 // Anlegen, Stempeln, Zusammenführen, Import und Export von Projekten.
 
-import type { Attachment, Brief, Color, Frontend, Impl, ImplSnap, MenuNode, Phase, Prereq, Project, Req, Status, Prio, Version } from "./types";
+import type { Attachment, Brief, Color, Frontend, Impl, ImplSnap, MenuNode, Phase, Prereq, Process, Project, Req, Status, Prio, Version } from "./types";
 import { COLORS, PRIO, STATUS } from "./types";
 
 export function uid(prefix = ""): string {
@@ -39,7 +39,7 @@ export const implSnap = (r: Req): ImplSnap => ({ title: r.title.trim(), desc: r.
 export const changedSinceImpl = (r: Req): boolean => !!r.impl && JSON.stringify(r.impl.snap) !== JSON.stringify(implSnap(r));
 
 export function emptyProject(name: string, now = Date.now()): Project {
-  return { format: 1, id: uid("j"), name, seq: 0, frontends: [mainFrontend()], feAsked: true, brief: emptyBrief(), menu: [], versions: [], prereqs: [], reqs: [], gone: {}, createdAt: now, deletedAt: null, u: now };
+  return { format: 1, id: uid("j"), name, seq: 0, frontends: [mainFrontend()], feAsked: true, brief: emptyBrief(), menu: [], versions: [], prereqs: [], reqs: [], processes: [], gone: {}, createdAt: now, deletedAt: null, u: now };
 }
 
 function blankReq(now: number): Req {
@@ -203,6 +203,7 @@ export function stamp(prev: Project, next: Project, now = Date.now()) {
   col(prev.menu, next.menu, noU);
   col(prev.prereqs, next.prereqs, noU);
   col(prev.reqs, next.reqs, noU);
+  col(prev.processes, next.processes, noU);
   col(prev.versions, next.versions, (v) => noU({ ...v, phases: undefined }));
   col(
     prev.versions.flatMap((v) => v.phases),
@@ -267,6 +268,7 @@ export function mergeProject(a: Project, b: Project): Project {
     versions,
     prereqs: mergeCol(a.prereqs, b.prereqs, gone).sort(byOrder),
     reqs: mergeCol(a.reqs, b.reqs, gone),
+    processes: mergeCol(a.processes, b.processes, gone).sort(byOrder),
     gone,
     createdAt: Math.min(a.createdAt, b.createdAt),
     deletedAt: head.deletedAt,
@@ -287,6 +289,7 @@ export function tidy(p: Project): Project {
     p.versions = [];
     p.prereqs = [];
     p.reqs = [];
+    p.processes = [];
     p.gone = {};
     return p;
   }
@@ -357,6 +360,16 @@ export function tidy(p: Project): Project {
       } else r.key = want;
       used.add(r.key);
     }
+  }
+
+  // Prozesse: nur vorhandene Anforderungen, jede höchstens einmal; Übergaben nur zwischen Nachbarn.
+  for (const pr of p.processes) {
+    const seen = new Set<string>();
+    pr.steps = pr.steps.filter((id) => reqs.has(id) && !seen.has(id) && !!seen.add(id));
+    const pairs = new Set(pr.steps.slice(1).map((id, i) => pr.steps[i] + ">" + id));
+    const ho: Record<string, string> = {};
+    for (const k of Object.keys(pr.handovers).sort()) if (pairs.has(k) && reqs.has(pr.handovers[k])) ho[k] = pr.handovers[k];
+    pr.handovers = ho;
   }
   return p;
 }
@@ -467,6 +480,12 @@ export function normalizeProject(raw: unknown, now = Date.now()): Project {
         u: num(r.u, now),
       };
     }),
+    processes: arr(j.processes).map((x, i): Process => {
+      const h = (x.handovers && typeof x.handovers === "object" ? x.handovers : {}) as Record<string, unknown>;
+      const handovers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(h)) if (typeof v === "string" && v) handovers[k] = v;
+      return { id: str(x.id) || uid("x"), name: str(x.name, "Prozess"), steps: strs(x.steps), handovers, o: num(x.o, i), u: num(x.u, now) };
+    }),
     gone: j.gone && typeof j.gone === "object" ? (j.gone as Record<string, number>) : {},
     createdAt: num(j.createdAt, now),
     deletedAt: typeof j.deletedAt === "number" ? j.deletedAt : null,
@@ -547,7 +566,18 @@ export function importProject(raw: unknown, now = Date.now()): { project: Projec
     }
     r.u = now;
   }
-  for (const x of [...p.frontends, ...p.menu, ...p.versions, ...p.versions.flatMap((v) => v.phases), ...p.prereqs]) x.u = now;
+  for (const pr of p.processes) {
+    pr.id = uid("x");
+    pr.steps = pr.steps.map((x) => map.get(x)).filter((x): x is string => !!x);
+    const ho: Record<string, string> = {};
+    for (const [k, v] of Object.entries(pr.handovers)) {
+      const [a, b] = k.split(">");
+      const na = map.get(a), nb = map.get(b), nv = map.get(v);
+      if (na && nb && nv) ho[na + ">" + nb] = nv;
+    }
+    pr.handovers = ho;
+  }
+  for (const x of [...p.frontends, ...p.menu, ...p.versions, ...p.versions.flatMap((v) => v.phases), ...p.prereqs, ...p.processes]) x.u = now;
   p.gone = {};
   p.createdAt = now;
   p.deletedAt = null;
@@ -631,6 +661,7 @@ export function demoProject(now = Date.now()): Project {
       { id: "q4", title: "Datenschutzfreigabe durch DSB", type: "user", done: true },
     ],
     reqs,
+    processes: [{ id: "x1", name: "Bestellung nachverfolgen", steps: ["r2", "r7", "r8", "r9"], handovers: {} }],
   };
   return importProject(raw, now).project;
 }

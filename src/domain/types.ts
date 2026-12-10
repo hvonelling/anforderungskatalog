@@ -148,6 +148,20 @@ export interface Req {
   deletedAt: number | null;
   u: number;
 }
+/**
+ * Ablauf über Frontends hinweg: eine Folge von Anforderungen (je Schritt eine).
+ * Wechselt der Ablauf das Frontend, regelt eine Anforderung die Übergabe.
+ */
+export interface Process {
+  id: string;
+  name: string;
+  /** Anforderungs-IDs in Ablauf-Reihenfolge, jede höchstens einmal */
+  steps: string[];
+  /** "vonReqId>nachReqId" → ID der Anforderung, die die Übergabe regelt */
+  handovers: Record<string, string>;
+  o: number;
+  u: number;
+}
 export interface Project {
   format: 1;
   id: string;
@@ -163,6 +177,7 @@ export interface Project {
   versions: Version[];
   prereqs: Prereq[];
   reqs: Req[];
+  processes: Process[];
   /** Löschmarken: Datensatz-ID → Löschzeitpunkt */
   gone: Record<string, number>;
   createdAt: number;

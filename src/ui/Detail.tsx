@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Store } from "../app/store";
 import { cmpKey, uid } from "../domain/model";
 import { PRE_TYPE, PRIO, PRIOS, STATUS, STATUSES, type Attachment, type PreType, type Project, type Req } from "../domain/types";
+import { processesOf } from "../domain/process";
 import { liveReqs, reqInfo, storyText, type MenuIndex } from "../domain/view";
 import { Check, Chip, fmtDateTime, fmtSize, PrioBadge, StatusDot, val } from "./parts";
 
@@ -448,6 +449,17 @@ export function Detail({ s, p, ix, r }: { s: Store; p: Project; ix: MenuIndex; r
           )}
           {r.attachments.length === 0 && <span class="small dim">Screenshots oder PDFs bis 10 MB. {s.cfg ? "Sie werden verschlüsselt mit abgeglichen." : "Ohne Abgleich bleiben sie auf diesem Gerät."}</span>}
         </div>
+
+        {processesOf(p, id).length > 0 && (
+          <div class="sec">
+            <span class="label">In Prozessen</span>
+            {processesOf(p, id).map(({ proc, nr }) => (
+              <button key={proc.id} type="button" class="linklike" style="text-align:left" onClick={() => s.openProcess(proc.id, id)}>
+                {proc.name} · Schritt {nr} von {proc.steps.length} →
+              </button>
+            ))}
+          </div>
+        )}
 
         <div class="sec">
           <span class="label">Verlauf</span>

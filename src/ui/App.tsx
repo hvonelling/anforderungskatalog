@@ -1,22 +1,28 @@
-// Gerüst der App: Kopf mit Projektwahl, Reitern und Suche, links die Menüstruktur, rechts die Ansicht.
+// Gerüst der App: dunkler Kopf mit Projektwahl und Suche, darunter Gesamt und Frontends als Hauptnavigation, dann die Unterleiste mit den Ansichten des Bereichs.
 
 import { useEffect } from "preact/hooks";
 import { useStore, type Store, type View } from "../app/store";
-import { filterReqs, menuIndex } from "../domain/view";
+import { filterReqs, inFrontend, liveReqs, menuIndex, trashedReqs } from "../domain/view";
 import type { Theme } from "../storage/local";
 import { Detail } from "./Detail";
 import { BriefDialog, NewProject, OrderDialog, ProjectsDialog, SettingsDialog, TrashDialog, VersionsDialog } from "./Dialogs";
 import { Dialog, fmtDateTime, val } from "./parts";
 import { Report } from "./Report";
-import { Sidebar } from "./Sidebar";
+import { ProcessView } from "./Process";
+import { EditInput, MenuDialog, MenuPick } from "./Sidebar";
 import { BoardView, Filters, ListView, OverviewView, PrereqView, TableView } from "./Views";
 
-const TABS: [View, string, boolean][] = [
+/** Ansichten unter „Gesamt“ und je Frontend: Schlüssel, Name, auch am Handy */
+const GESAMT_TABS: [View, string, boolean][] = [
   ["uebersicht", "Übersicht", true],
+  ["prozesse", "Prozesse", true],
+  ["liste", "Alle Anforderungen", true],
+  ["pre", "Voraussetzungen", true],
+];
+const FE_TABS: [View, string, boolean][] = [
   ["liste", "Liste", true],
   ["board", "Board", false],
   ["tabelle", "Tabelle", false],
-  ["pre", "Voraussetzungen", true],
 ];
 const NEXT_THEME: Record<Theme, Theme> = { auto: "light", light: "dark", dark: "auto" };
 const THEME_LABEL: Record<Theme, string> = { auto: "Darstellung: wie das Gerät", light: "Darstellung: hell", dark: "Darstellung: dunkel" };
@@ -48,8 +54,9 @@ function Welcome({ s }: { s: Store }) {
     <div class="shell" style="display:block;overflow:auto">
       <div class="welcome">
         <div class="brand">
-          <span class="logo">REQ</span>
-          <h1>Anforderungskatalog</h1>
+          <h1>
+            Anforderungs<b style="font-weight:500;color:var(--gold-text)">katalog</b>
+          </h1>
         </div>
         <span class="muted">Anforderungen je Menüpunkt erfassen, nach MoSCoW priorisieren, in Versionen und Phasen einplanen und den Fortschritt verfolgen. Lege ein Projekt an oder sieh dir das Beispiel an.</span>
         <NewProject s={s} />
@@ -82,7 +89,6 @@ export function App() {
       if (u.report) s.set({ report: null });
       else if (u.dialog) s.set({ dialog: null });
       else if (u.selReq) s.set({ selReq: null });
-      else if (u.navOpen) s.set({ navOpen: false });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -92,7 +98,8 @@ export function App() {
 
   const ix = menuIndex(p);
   const view = s.view;
-  const reqs = filterReqs(p, ix, { feId: s.selFe, menuId: ui.selMenu, prio: ui.fPrio, status: ui.fStatus, search: ui.search, gap: ui.gap });
+  const selFe = s.selFe;
+  const reqs = filterReqs(p, ix, { feId: selFe, menuId: ui.selMenu, prio: ui.fPrio, status: ui.fStatus, search: ui.search, gap: ui.gap });
   // Projekte aus der Zeit vor den Frontends: einmal fragen, ob die Hauptmenüpunkte Frontends sind.
   const askFrontends = !p.feAsked && !ui.dialog && !ui.report;
   const rootNames = askFrontends ? p.menu.filter((m) => !m.parent).map((m) => m.name) : [];
@@ -105,15 +112,20 @@ export function App() {
     else s.set({ report: v, selReq: null });
   };
 
+  const fes = p.frontends;
+  const live = liveReqs(p);
+  const trash = trashedReqs(p).length;
+  const tabs = selFe ? FE_TABS : GESAMT_TABS;
+  const pickArea = (v: string) => s.selectFe(v === "__gesamt" ? null : v);
+
   return (
     <>
       <div class="shell">
         <header class="top">
           <div class="brand">
-            <button type="button" class="btn only-mobile" style="padding:6px 10px" title="Menüstruktur" onClick={() => s.set({ navOpen: !ui.navOpen })}>
-              ☰
-            </button>
-            <span class="logo only-desk">REQ</span>
+            <span class="wordmark only-desk">
+              Anforderungs<b>katalog</b>
+            </span>
             <select
               class="project-pick"
               value={p.id}
@@ -134,13 +146,6 @@ export function App() {
               <option value="__manage">Projekte verwalten …</option>
             </select>
           </div>
-          <nav class="tabs">
-            {TABS.map(([k, l, mobile]) => (
-              <button key={k} type="button" class={"tab" + (view === k ? " on" : "") + (mobile ? "" : " only-desk")} onClick={() => s.set({ view: k })}>
-                {l}
-              </button>
-            ))}
-          </nav>
           <div class="search">
             <input class="field" value={ui.search} placeholder="Suchen (ID, Titel, Text)" onInput={(e) => s.set({ search: val(e), view: listy ? ui.view : "liste" })} />
           </div>
@@ -148,12 +153,6 @@ export function App() {
             <SyncButton s={s} />
             <button type="button" class="btn" title={THEME_LABEL[theme]} aria-label={THEME_LABEL[theme]} onClick={() => s.setTheme(NEXT_THEME[theme])}>
               {THEME_ICON[theme]}
-            </button>
-            <button type="button" class="btn only-desk" onClick={() => s.set({ dialog: "versions" })}>
-              Versionen &amp; Phasen
-            </button>
-            <button type="button" class="btn only-desk" onClick={openReport}>
-              Lastenheft
             </button>
             <button type="button" class="btn only-desk" title="Phase als Auftrag für Claude exportieren und Rückmeldung einlesen" onClick={() => s.set({ dialog: "order", feedback: null })}>
               Umsetzung
@@ -170,12 +169,74 @@ export function App() {
           </div>
         </header>
 
+        <nav class="mainnav" aria-label="Bereiche">
+          <select class="field fe-pick" value={selFe ?? "__gesamt"} aria-label="Bereich wählen" onChange={(e) => pickArea(val(e))}>
+            <option value="__gesamt">Gesamt</option>
+            {fes.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+          <button type="button" class={"navitem only-desk" + (selFe ? "" : " on")} aria-current={selFe ? undefined : "page"} onClick={() => s.selectFe(null)}>
+            Gesamt
+          </button>
+          <span class="navsep only-desk" />
+          {fes.map((f) =>
+            ui.editFe === f.id ? (
+              <EditInput key={f.id} s={s} onCommit={s.commitFe} onCancel={() => s.set({ editFe: null })} />
+            ) : (
+              <button
+                key={f.id}
+                type="button"
+                class={"navitem only-desk" + (selFe === f.id ? " on" : "")}
+                aria-current={selFe === f.id ? "page" : undefined}
+                title="Doppelklick zum Umbenennen"
+                onClick={() => s.selectFe(f.id)}
+                onDblClick={() => s.set({ editFe: f.id, editName: f.name })}
+              >
+                {f.name}
+                <span class="count">{live.filter((r) => inFrontend(r, f.id)).length}</span>
+              </button>
+            ),
+          )}
+          <button type="button" class="navitem add only-desk" title="Frontend hinzufügen" aria-label="Frontend hinzufügen" onClick={() => s.addFrontend()}>
+            +
+          </button>
+        </nav>
+
+        <div class="subbar">
+          <nav class="tabs">
+            {tabs.map(([k, l, mobile]) => (
+              <button key={k} type="button" class={"tab" + (view === k ? " on" : "") + (mobile ? "" : " only-desk")} onClick={() => s.set({ view: k })}>
+                {l}
+              </button>
+            ))}
+          </nav>
+          {selFe && <MenuPick s={s} p={p} ix={ix} fe={selFe} />}
+          <div class="sub-actions">
+            {!selFe && (
+              <>
+                <button type="button" class="btn sm only-desk" onClick={() => s.set({ dialog: "versions" })}>
+                  Versionen &amp; Phasen
+                </button>
+                <button type="button" class="btn sm" onClick={openReport}>
+                  Lastenheft
+                </button>
+              </>
+            )}
+            <button type="button" class="btn sm quiet" onClick={() => s.set({ dialog: "trash" })}>
+              Papierkorb{trash ? " · " + trash : ""}
+            </button>
+          </div>
+        </div>
+
         <div class="body">
-          <Sidebar s={s} p={p} ix={ix} />
           <main class="main">
             {listy && <Filters s={s} ix={ix} count={reqs.length} />}
             <div class="scroll">
               {view === "uebersicht" && <OverviewView s={s} p={p} />}
+              {view === "prozesse" && <ProcessView s={s} p={p} ix={ix} />}
               {view === "liste" && <ListView s={s} p={p} ix={ix} reqs={reqs} />}
               {view === "board" && <BoardView s={s} p={p} ix={ix} reqs={reqs} />}
               {view === "tabelle" && <TableView s={s} p={p} ix={ix} reqs={reqs} />}
@@ -196,6 +257,7 @@ export function App() {
         {ui.dialog === "settings" && <SettingsDialog s={s} />}
         {ui.dialog === "order" && <OrderDialog s={s} p={p} />}
         {ui.dialog === "brief" && <BriefDialog s={s} p={p} />}
+        {ui.dialog === "menu" && <MenuDialog s={s} p={p} ix={ix} />}
         {askFrontends && (
           <Dialog title="Neu: Frontends" onClose={() => s.answerFrontends(false)}>
             <span>

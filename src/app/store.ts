@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { clone, demoProject, emptyProject, EXPORT_FORMAT, importProject, mergeProject, moveReq, newPart, newReq, nextOrder, removeFrontend, rootsToFrontends, setParent, stamp, tidy, uid, unplan, type ExportFile } from "../domain/model";
-import type { Attachment, Brief, Color, PreType, Prereq, Prio, Project, Req, Status } from "../domain/types";
+import type { Attachment, Brief, Color, PreType, Prereq, Prio, Process, Project, Req, Status } from "../domain/types";
 import { applyFeedback, attachmentFile, buildOrder, orderMarkdown, parseFeedback, planOrder, type Feedback } from "../domain/order";
 import type { GapKey, SortKey } from "../domain/view";
 import { dataUrlToBytes, idbBlobs, type BlobStore } from "../storage/blobs";
@@ -12,8 +12,11 @@ import { local, type SyncMeta, type Theme, type UiPrefs } from "../storage/local
 import { fetchAttachment, fileSlug, MAX_ATTACHMENT, sync } from "../storage/sync";
 import { textBytes, zip, type ZipEntry } from "../storage/zip";
 
-export type View = "uebersicht" | "liste" | "board" | "tabelle" | "pre";
-export type Dialog = null | "versions" | "projects" | "settings" | "trash" | "order" | "brief";
+export type View = "uebersicht" | "prozesse" | "liste" | "board" | "tabelle" | "pre";
+/** Ansichten, die es nur unter „Gesamt“ gibt, und solche, die es nur in einem Frontend gibt */
+export const GESAMT_ONLY: View[] = ["uebersicht", "prozesse", "pre"];
+export const FE_ONLY: View[] = ["board", "tabelle"];
+export type Dialog = null | "versions" | "projects" | "settings" | "trash" | "order" | "brief" | "menu";
 
 export interface Ui {
   projectId: string | null;
@@ -22,6 +25,9 @@ export interface Ui {
   selFe: string | null;
   selMenu: string | null;
   selReq: string | null;
+  /** gewählter Prozess und darin gewählter Schritt (Anforderungs-ID) */
+  selProc: string | null;
+  selStep: string | null;
   boardVersion: string | null;
   search: string;
   fPrio: Prio | "";
@@ -80,6 +86,8 @@ export class Store {
       selFe: null,
       selMenu: null,
       selReq: null,
+      selProc: null,
+      selStep: null,
       boardVersion: null,
       search: "",
       fPrio: "",
@@ -138,7 +146,10 @@ export class Store {
   }
   /** Ansicht unter Berücksichtigung des Geräts: am Handy gibt es kein Board und keine Tabelle. */
   get view(): View {
-    return this.ui.mobile && (this.ui.view === "board" || this.ui.view === "tabelle") ? "liste" : this.ui.view;
+    const v = this.ui.view;
+    // Unter „Gesamt“ gibt es kein Board und keine Tabelle, im Frontend keine Übersicht, Prozesse und Voraussetzungen.
+    if (this.selFe ? GESAMT_ONLY.includes(v) : FE_ONLY.includes(v)) return "liste";
+    return this.ui.mobile && FE_ONLY.includes(v) ? "liste" : v;
   }
   private savePrefs(patch: Partial<UiPrefs>) {
     this.prefs = { ...this.prefs, ...patch };
@@ -195,7 +206,7 @@ export class Store {
 
   selectProject(id: string | null) {
     this.savePrefs({ projectId: id });
-    this.set({ projectId: id, selFe: null, selMenu: null, selReq: null, boardVersion: null, gap: null, search: "", fPrio: "", fStatus: "", report: null, reportFe: null, orderPhase: null, feedback: null, editMenu: null, editFe: null, colorMenu: null });
+    this.set({ projectId: id, selFe: null, selMenu: null, selReq: null, selProc: null, selStep: null, boardVersion: null, gap: null, search: "", fPrio: "", fStatus: "", report: null, reportFe: null, orderPhase: null, feedback: null, editMenu: null, editFe: null, colorMenu: null });
   }
   private addProject(p: Project) {
     this.projects = [...this.projects, p];
@@ -341,7 +352,7 @@ export class Store {
     this.edit((p) => {
       id = newReq(p, menu && p.menu.some((m) => m.id === menu) ? menu : null, this.ui.selFe).id;
     });
-    if (id) this.set({ selReq: id, gap: null, search: "", fPrio: "", fStatus: "", view: this.view === "uebersicht" || this.view === "pre" ? "liste" : this.ui.view });
+    if (id) this.set({ selReq: id, gap: null, search: "", fPrio: "", fStatus: "", view: GESAMT_ONLY.includes(this.view) ? "liste" : this.view });
   };
   move(reqId: string, versionId: string | null, phaseId: string | null) {
     this.edit((p) => moveReq(p, reqId, versionId, phaseId));
@@ -401,8 +412,9 @@ export class Store {
   selectFe(id: string | null) {
     const p = this.project;
     const menu = p?.menu.find((m) => m.id === this.ui.selMenu);
-    // Ein gewählter Menüpunkt aus einem anderen Frontend passt nicht mehr zur Auswahl.
-    this.set({ selFe: id, selMenu: id && menu && menu.fe !== id ? null : this.ui.selMenu, editFe: null, colorMenu: null });
+    // Ein gewählter Menüpunkt aus einem anderen Frontend passt nicht mehr zur Auswahl; unter „Gesamt“ gibt es keine Menüauswahl.
+    const view = id ? (GESAMT_ONLY.includes(this.ui.view) ? "liste" : this.ui.view) : FE_ONLY.includes(this.ui.view) ? "uebersicht" : this.ui.view;
+    this.set({ selFe: id, view, selMenu: id && menu && menu.fe === id ? this.ui.selMenu : null, editFe: null, colorMenu: null, navOpen: false });
   }
   addFrontend() {
     const id = uid("f");
@@ -410,7 +422,7 @@ export class Store {
       p.frontends.push({ id, name: "Neues Frontend", o: nextOrder(p.frontends), u: 0 });
       p.feAsked = true;
     });
-    this.set({ selFe: id, selMenu: null, editFe: id, editName: "Neues Frontend" });
+    this.set({ selFe: id, selMenu: null, editFe: id, editName: "Neues Frontend", view: GESAMT_ONLY.includes(this.ui.view) ? "liste" : this.ui.view });
   }
   commitFe = () => {
     const { editFe, editName } = this.ui;
@@ -521,6 +533,65 @@ export class Store {
       for (const r of p.reqs) if (r.prereqIds.includes(id)) r.prereqIds = r.prereqIds.filter((i) => i !== id);
     });
     this.flash("Voraussetzung gelöscht");
+  }
+
+  // ------------------------------------------------------------ Prozesse
+
+  /** Gewählter Prozess, sonst der erste. */
+  get proc(): Process | null {
+    const p = this.project;
+    return p ? (p.processes.find((x) => x.id === this.ui.selProc) ?? p.processes[0] ?? null) : null;
+  }
+  addProcess() {
+    const id = uid("x");
+    this.edit((p) => {
+      p.processes.push({ id, name: "Neuer Prozess", steps: [], handovers: {}, o: nextOrder(p.processes), u: 0 });
+    });
+    this.set({ selProc: id, selStep: null, view: "prozesse", selFe: null });
+  }
+  editProcess(id: string, fn: (x: Process) => void) {
+    this.edit((p) => {
+      const x = p.processes.find((y) => y.id === id);
+      if (x) fn(x);
+    });
+  }
+  removeProcess(id: string) {
+    const name = this.project?.processes.find((x) => x.id === id)?.name;
+    this.edit((p) => {
+      p.processes = p.processes.filter((x) => x.id !== id);
+    });
+    this.set({ selProc: null, selStep: null });
+    if (name) this.flash("Prozess „" + name + "“ gelöscht");
+  }
+  addStep(id: string, reqId: string) {
+    this.editProcess(id, (x) => {
+      if (!x.steps.includes(reqId)) x.steps.push(reqId);
+    });
+    this.set({ selStep: reqId });
+  }
+  moveStep(id: string, i: number, d: -1 | 1) {
+    this.editProcess(id, (x) => {
+      const j = i + d;
+      if (j < 0 || j >= x.steps.length) return;
+      [x.steps[i], x.steps[j]] = [x.steps[j], x.steps[i]];
+    });
+  }
+  removeStep(id: string, i: number) {
+    this.editProcess(id, (x) => {
+      x.steps.splice(i, 1);
+    });
+  }
+  /** Anforderung, die die Übergabe zwischen zwei Schritten regelt; null = keine. */
+  setHandover(id: string, from: string, to: string, reqId: string | null) {
+    this.editProcess(id, (x) => {
+      const k = from + ">" + to;
+      if (reqId) x.handovers[k] = reqId;
+      else delete x.handovers[k];
+    });
+  }
+  /** Aus dem Detail einer Anforderung zum Prozess springen. */
+  openProcess(id: string, reqId: string | null) {
+    this.set({ selFe: null, selMenu: null, view: "prozesse", selProc: id, selStep: reqId, selReq: null });
   }
 
   // ------------------------------------------------------------ Versionen und Phasen
