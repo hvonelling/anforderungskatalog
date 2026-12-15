@@ -162,6 +162,22 @@ export interface Process {
   o: number;
   u: number;
 }
+/** Notiz: Titel, Datum, kurzer Text, PDF zum Ansehen und bearbeitbare Arbeitsdatei (z. B. Xournal++ .xopp). */
+export interface Note {
+  id: string;
+  title: string;
+  /** JJJJ-MM-TT */
+  date: string;
+  text: string;
+  pdf: Attachment | null;
+  /** Arbeitsdatei zum Weiterschreiben */
+  src: Attachment | null;
+  /** verknüpfte Anforderungen */
+  reqIds: string[];
+  createdAt: number;
+  o: number;
+  u: number;
+}
 export interface Project {
   format: 1;
   id: string;
@@ -178,6 +194,7 @@ export interface Project {
   prereqs: Prereq[];
   reqs: Req[];
   processes: Process[];
+  notes: Note[];
   /** Löschmarken: Datensatz-ID → Löschzeitpunkt */
   gone: Record<string, number>;
   createdAt: number;

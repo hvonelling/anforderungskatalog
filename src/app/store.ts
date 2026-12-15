@@ -1,8 +1,8 @@
 // Zustand der App und alle Aktionen. Die Oberfläche liest nur aus dem Store und ruft seine Methoden auf.
 
 import { useEffect, useState } from "preact/hooks";
-import { clone, demoProject, emptyProject, EXPORT_FORMAT, importProject, mergeProject, moveReq, newPart, newReq, nextOrder, removeFrontend, rootsToFrontends, setParent, stamp, tidy, uid, unplan, type ExportFile } from "../domain/model";
-import type { Attachment, Brief, Color, PreType, Prereq, Prio, Process, Project, Req, Status } from "../domain/types";
+import { allAttachments, clone, demoProject, emptyProject, EXPORT_FORMAT, importProject, mergeProject, moveReq, newPart, newReq, nextOrder, removeFrontend, rootsToFrontends, setParent, stamp, tidy, uid, unplan, type ExportFile } from "../domain/model";
+import type { Attachment, Brief, Color, Note, PreType, Prereq, Prio, Process, Project, Req, Status } from "../domain/types";
 import { applyFeedback, attachmentFile, buildOrder, orderMarkdown, parseFeedback, planOrder, type Feedback } from "../domain/order";
 import type { GapKey, SortKey } from "../domain/view";
 import { dataUrlToBytes, idbBlobs, type BlobStore } from "../storage/blobs";
@@ -12,9 +12,9 @@ import { local, type SyncMeta, type Theme, type UiPrefs } from "../storage/local
 import { fetchAttachment, fileSlug, MAX_ATTACHMENT, sync } from "../storage/sync";
 import { textBytes, zip, type ZipEntry } from "../storage/zip";
 
-export type View = "uebersicht" | "prozesse" | "liste" | "board" | "tabelle" | "pre";
+export type View = "uebersicht" | "prozesse" | "notizen" | "liste" | "board" | "tabelle" | "pre";
 /** Ansichten, die es nur unter „Gesamt“ gibt, und solche, die es nur in einem Frontend gibt */
-export const GESAMT_ONLY: View[] = ["uebersicht", "prozesse", "pre"];
+export const GESAMT_ONLY: View[] = ["uebersicht", "prozesse", "notizen", "pre"];
 export const FE_ONLY: View[] = ["board", "tabelle"];
 export type Dialog = null | "versions" | "projects" | "settings" | "trash" | "order" | "brief" | "menu";
 
@@ -28,6 +28,8 @@ export interface Ui {
   /** gewählter Prozess und darin gewählter Schritt (Anforderungs-ID) */
   selProc: string | null;
   selStep: string | null;
+  /** gewählte Notiz */
+  selNote: string | null;
   boardVersion: string | null;
   search: string;
   fPrio: Prio | "";
@@ -88,6 +90,7 @@ export class Store {
       selReq: null,
       selProc: null,
       selStep: null,
+      selNote: null,
       boardVersion: null,
       search: "",
       fPrio: "",
@@ -206,7 +209,7 @@ export class Store {
 
   selectProject(id: string | null) {
     this.savePrefs({ projectId: id });
-    this.set({ projectId: id, selFe: null, selMenu: null, selReq: null, selProc: null, selStep: null, boardVersion: null, gap: null, search: "", fPrio: "", fStatus: "", report: null, reportFe: null, orderPhase: null, feedback: null, editMenu: null, editFe: null, colorMenu: null });
+    this.set({ projectId: id, selFe: null, selMenu: null, selReq: null, selProc: null, selStep: null, selNote: null, boardVersion: null, gap: null, search: "", fPrio: "", fStatus: "", report: null, reportFe: null, orderPhase: null, feedback: null, editMenu: null, editFe: null, colorMenu: null });
   }
   private addProject(p: Project) {
     this.projects = [...this.projects, p];
@@ -225,7 +228,7 @@ export class Store {
   deleteProject(id: string) {
     const p = this.projects.find((x) => x.id === id);
     if (!p) return;
-    for (const r of p.reqs) for (const a of r.attachments) this.dropAttachment(id, a.id);
+    for (const a of allAttachments(p)) this.dropAttachment(id, a.id);
     if (this.cfg) {
       // Als Marke behalten, damit die Löschung die anderen Geräte erreicht.
       this.editProject(id, (x) => {
@@ -266,12 +269,11 @@ export class Store {
     if (!p) return;
     const files: Record<string, string> = {};
     let missing = 0;
-    for (const r of p.reqs)
-      for (const a of r.attachments) {
-        const bytes = await this.attachmentBytes(p.id, a).catch(() => null);
-        if (bytes) files[a.id] = "data:" + (a.type || "application/octet-stream") + ";base64," + b64(bytes);
-        else missing++;
-      }
+    for (const a of allAttachments(p)) {
+      const bytes = await this.attachmentBytes(p.id, a).catch(() => null);
+      if (bytes) files[a.id] = "data:" + (a.type || "application/octet-stream") + ";base64," + b64(bytes);
+      else missing++;
+    }
     const out: ExportFile = { format: EXPORT_FORMAT, exportedAt: new Date().toISOString(), project: p, files };
     const blob = new Blob([JSON.stringify(out, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -592,6 +594,70 @@ export class Store {
   /** Aus dem Detail einer Anforderung zum Prozess springen. */
   openProcess(id: string, reqId: string | null) {
     this.set({ selFe: null, selMenu: null, view: "prozesse", selProc: id, selStep: reqId, selReq: null });
+  }
+
+  // ------------------------------------------------------------ Notizen
+
+  addNote() {
+    const id = uid("n");
+    const now = Date.now();
+    this.edit((p) => {
+      p.notes.push({ id, title: "", date: new Date(now).toISOString().slice(0, 10), text: "", pdf: null, src: null, reqIds: [], createdAt: now, o: nextOrder(p.notes), u: 0 });
+    });
+    this.set({ selNote: id, view: "notizen", selFe: null });
+    return id;
+  }
+  editNote(id: string, fn: (n: Note) => void) {
+    this.edit((p) => {
+      const n = p.notes.find((x) => x.id === id);
+      if (n) fn(n);
+    });
+  }
+  removeNote(id: string) {
+    const p = this.project;
+    const n = p?.notes.find((x) => x.id === id);
+    if (!p || !n) return;
+    for (const a of [n.pdf, n.src]) if (a) this.dropAttachment(p.id, a.id);
+    this.edit((x) => {
+      x.notes = x.notes.filter((y) => y.id !== id);
+    });
+    this.set({ selNote: null });
+    this.flash("Notiz „" + (n.title || "Ohne Titel") + "“ gelöscht");
+  }
+  /**
+   * Dateien an eine Notiz hängen: PDF zum Ansehen, alles andere als Arbeitsdatei (etwa .xopp).
+   * Eine neue Datei ersetzt die bisherige derselben Art.
+   */
+  async addNoteFiles(id: string, files: FileList | File[]) {
+    const pid = this.ui.projectId;
+    for (const f of Array.from(files)) {
+      if (f.size > MAX_ATTACHMENT) {
+        this.flash(f.name + " ist größer als 10 MB");
+        continue;
+      }
+      const kind = f.type === "application/pdf" || /\.pdf$/i.test(f.name) ? "pdf" : "src";
+      const aid = uid("a");
+      try {
+        await this.blobs.put(aid, new Uint8Array(await f.arrayBuffer()));
+      } catch {
+        this.flash(f.name + " konnte nicht gespeichert werden");
+        continue;
+      }
+      const old = this.project?.notes.find((x) => x.id === id)?.[kind];
+      if (old && pid) this.dropAttachment(pid, old.id);
+      this.editNote(id, (n) => {
+        n[kind] = { id: aid, name: f.name, type: kind === "pdf" ? "application/pdf" : f.type, size: f.size };
+      });
+    }
+  }
+  toggleNoteReq(id: string, reqId: string) {
+    this.editNote(id, (n) => {
+      n.reqIds = n.reqIds.includes(reqId) ? n.reqIds.filter((x) => x !== reqId) : [...n.reqIds, reqId];
+    });
+  }
+  /** Aus dem Detail einer Anforderung zur Notiz springen. */
+  openNote(id: string) {
+    this.set({ selFe: null, selMenu: null, view: "notizen", selNote: id, selReq: null });
   }
 
   // ------------------------------------------------------------ Versionen und Phasen

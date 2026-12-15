@@ -1,6 +1,6 @@
 // Anlegen, Stempeln, Zusammenführen, Import und Export von Projekten.
 
-import type { Attachment, Brief, Color, Frontend, Impl, ImplSnap, MenuNode, Phase, Prereq, Process, Project, Req, Status, Prio, Version } from "./types";
+import type { Attachment, Brief, Color, Frontend, Impl, ImplSnap, MenuNode, Note, Phase, Prereq, Process, Project, Req, Status, Prio, Version } from "./types";
 import { COLORS, PRIO, STATUS } from "./types";
 
 export function uid(prefix = ""): string {
@@ -39,7 +39,7 @@ export const implSnap = (r: Req): ImplSnap => ({ title: r.title.trim(), desc: r.
 export const changedSinceImpl = (r: Req): boolean => !!r.impl && JSON.stringify(r.impl.snap) !== JSON.stringify(implSnap(r));
 
 export function emptyProject(name: string, now = Date.now()): Project {
-  return { format: 1, id: uid("j"), name, seq: 0, frontends: [mainFrontend()], feAsked: true, brief: emptyBrief(), menu: [], versions: [], prereqs: [], reqs: [], processes: [], gone: {}, createdAt: now, deletedAt: null, u: now };
+  return { format: 1, id: uid("j"), name, seq: 0, frontends: [mainFrontend()], feAsked: true, brief: emptyBrief(), menu: [], versions: [], prereqs: [], reqs: [], processes: [], notes: [], gone: {}, createdAt: now, deletedAt: null, u: now };
 }
 
 function blankReq(now: number): Req {
@@ -204,6 +204,7 @@ export function stamp(prev: Project, next: Project, now = Date.now()) {
   col(prev.prereqs, next.prereqs, noU);
   col(prev.reqs, next.reqs, noU);
   col(prev.processes, next.processes, noU);
+  col(prev.notes, next.notes, noU);
   col(prev.versions, next.versions, (v) => noU({ ...v, phases: undefined }));
   col(
     prev.versions.flatMap((v) => v.phases),
@@ -269,6 +270,7 @@ export function mergeProject(a: Project, b: Project): Project {
     prereqs: mergeCol(a.prereqs, b.prereqs, gone).sort(byOrder),
     reqs: mergeCol(a.reqs, b.reqs, gone),
     processes: mergeCol(a.processes, b.processes, gone).sort(byOrder),
+    notes: mergeCol(a.notes, b.notes, gone).sort(byOrder),
     gone,
     createdAt: Math.min(a.createdAt, b.createdAt),
     deletedAt: head.deletedAt,
@@ -290,6 +292,7 @@ export function tidy(p: Project): Project {
     p.prereqs = [];
     p.reqs = [];
     p.processes = [];
+    p.notes = [];
     p.gone = {};
     return p;
   }
@@ -371,7 +374,20 @@ export function tidy(p: Project): Project {
     for (const k of Object.keys(pr.handovers).sort()) if (pairs.has(k) && reqs.has(pr.handovers[k])) ho[k] = pr.handovers[k];
     pr.handovers = ho;
   }
+  // Notizen: nur Verknüpfungen zu vorhandenen Anforderungen, jede einmal.
+  for (const n of p.notes) n.reqIds = [...new Set(n.reqIds)].filter((id) => reqs.has(id));
   return p;
+}
+
+/** Alle Dateien eines Projekts: Anhänge der Anforderungen und Dateien der Notizen. */
+export function allAttachments(p: Project): Attachment[] {
+  const out: Attachment[] = [];
+  for (const r of p.reqs) out.push(...r.attachments);
+  for (const n of p.notes) {
+    if (n.pdf) out.push(n.pdf);
+    if (n.src) out.push(n.src);
+  }
+  return out;
 }
 
 // Vergleich ohne Rücksicht auf die Reihenfolge der Schlüssel.
@@ -486,6 +502,25 @@ export function normalizeProject(raw: unknown, now = Date.now()): Project {
       for (const [k, v] of Object.entries(h)) if (typeof v === "string" && v) handovers[k] = v;
       return { id: str(x.id) || uid("x"), name: str(x.name, "Prozess"), steps: strs(x.steps), handovers, o: num(x.o, i), u: num(x.u, now) };
     }),
+    notes: arr(j.notes).map((x, i): Note => {
+      const att = (v: unknown): Attachment | null => {
+        if (!v || typeof v !== "object") return null;
+        const a = v as Record<string, unknown>;
+        return { id: str(a.id) || uid("a"), name: str(a.name, "Datei"), type: str(a.type), size: num(a.size, 0) };
+      };
+      return {
+        id: str(x.id) || uid("n"),
+        title: str(x.title),
+        date: /^\d{4}-\d\d-\d\d$/.test(str(x.date)) ? str(x.date) : new Date(now).toISOString().slice(0, 10),
+        text: str(x.text),
+        pdf: att(x.pdf),
+        src: att(x.src),
+        reqIds: strs(x.reqIds),
+        createdAt: num(x.createdAt, now + i),
+        o: num(x.o, i),
+        u: num(x.u, now),
+      };
+    }),
     gone: j.gone && typeof j.gone === "object" ? (j.gone as Record<string, number>) : {},
     createdAt: num(j.createdAt, now),
     deletedAt: typeof j.deletedAt === "number" ? j.deletedAt : null,
@@ -577,7 +612,21 @@ export function importProject(raw: unknown, now = Date.now()): { project: Projec
     }
     pr.handovers = ho;
   }
-  for (const x of [...p.frontends, ...p.menu, ...p.versions, ...p.versions.flatMap((v) => v.phases), ...p.prereqs, ...p.processes]) x.u = now;
+  for (const n of p.notes) {
+    n.id = uid("n");
+    n.reqIds = n.reqIds.map((x) => map.get(x)).filter((x): x is string => !!x);
+    for (const k of ["pdf", "src"] as const) {
+      const a = n[k];
+      if (!a || !files[a.id]) {
+        n[k] = null;
+        continue;
+      }
+      const id = uid("a");
+      outFiles[id] = files[a.id];
+      a.id = id;
+    }
+  }
+  for (const x of [...p.frontends, ...p.menu, ...p.versions, ...p.versions.flatMap((v) => v.phases), ...p.prereqs, ...p.processes, ...p.notes]) x.u = now;
   p.gone = {};
   p.createdAt = now;
   p.deletedAt = null;

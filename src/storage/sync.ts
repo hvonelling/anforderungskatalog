@@ -8,7 +8,7 @@
 // nur wenn sich etwas geändert hat, verschlüsselt zurückschreiben. Hat ein anderes Gerät
 // zwischendurch geschrieben, lehnt GitHub ab (veraltete Kennung); dann beginnt der Ablauf von vorn.
 
-import { mergeProject, normalizeProject, sameProject } from "../domain/model";
+import { allAttachments, mergeProject, normalizeProject, sameProject } from "../domain/model";
 import type { Project } from "../domain/types";
 import type { BlobStore } from "./blobs";
 import { decryptBytes, decryptText, encryptBytes, encryptText, isEncrypted } from "./crypto";
@@ -147,8 +147,7 @@ export async function syncOnce(local: Project[], dirty: Set<string>, state: Sync
   const known = new Set(st.attRemote);
   for (const p of out.values()) {
     if (p.deletedAt) continue;
-    for (const r of p.reqs)
-      for (const a of r.attachments) {
+    for (const a of allAttachments(p)) {
         if (known.has(a.id)) continue;
         const bytes = await blobs.get(a.id);
         if (!bytes) continue; // liegt nicht hier, also von einem anderen Gerät

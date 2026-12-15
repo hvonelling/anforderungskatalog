@@ -60,7 +60,7 @@ describe("Oberfläche", () => {
   });
 
   it("filtert über Menüpunkt, Priorität und Suche", async () => {
-    expect($$(".subbar .tab").map((t) => t.textContent)).toEqual(["Übersicht", "Prozesse", "Alle Anforderungen", "Voraussetzungen"]);
+    expect($$(".subbar .tab").map((t) => t.textContent)).toEqual(["Übersicht", "Prozesse", "Notizen", "Alle Anforderungen", "Voraussetzungen"]);
     await nav("Kundenfrontend");
     expect($$(".subbar .tab").map((t) => t.textContent)).toEqual(["Liste", "Board", "Tabelle"]);
     await choose($(".menu-pick select") as HTMLSelectElement, menuId("Konto"));
@@ -495,5 +495,53 @@ describe("Oberfläche", () => {
     expect($(".proc-steps select")).toBeNull();
     expect($(".step-acts")).toBeNull();
     await act(() => store.set({ mobile: false }));
+  });
+
+  it("legt Notizen mit PDF und Arbeitsdatei an, ersetzt Fassungen und verknüpft Anforderungen", async () => {
+    await nav("Gesamt");
+    await click(byText(".tab", "Notizen"));
+    expect(text()).toContain("Xournal++");
+    await click(byText(".notes-list button", "+ Notiz"));
+    await type($(".note-title") as HTMLInputElement, "Skizze Freigabe");
+    const datei = (name: string, typ: string, n: number) => {
+      const f = new File([new Uint8Array(n)], name, { type: typ });
+      Object.defineProperty(f, "arrayBuffer", { value: async () => new Uint8Array(n).buffer });
+      return f;
+    };
+    const id = store.ui.selNote!;
+    await act(() => store.addNoteFiles(id, [datei("skizze.pdf", "application/pdf", 4), datei("skizze.xopp", "", 6)]));
+    const n1 = store.project!.notes.find((n) => n.id === id)!;
+    expect(n1).toMatchObject({ title: "Skizze Freigabe", pdf: { name: "skizze.pdf", size: 4 }, src: { name: "skizze.xopp", size: 6 } });
+    // Neue Fassung ersetzt das PDF, die alte Datei verschwindet von diesem Gerät.
+    const alt = n1.pdf!.id;
+    await act(() => store.addNoteFiles(id, [datei("skizze-v2.pdf", "application/pdf", 8)]));
+    const n2 = store.project!.notes.find((n) => n.id === id)!;
+    expect(n2.pdf!.name).toBe("skizze-v2.pdf");
+    expect(n2.src!.name).toBe("skizze.xopp");
+    expect(await store.blobs.has(alt)).toBe(false);
+    // Verknüpfen und vom Detail der Anforderung zurückspringen
+    const r = store.project!.reqs.find((x) => x.title === "Ticket melden")!;
+    await choose($(".note-links select") as HTMLSelectElement, r.id);
+    expect(store.project!.notes[0].reqIds).toEqual([r.id]);
+    expect($(".note-row.on")!.textContent).toContain(r.key);
+    await click(byText(".note-req button", r.key));
+    expect($(".drawer")!.textContent).toContain("Skizze Freigabe");
+    await click(byText(".drawer button", "Skizze Freigabe"));
+    expect(store.view).toBe("notizen");
+    expect($(".drawer")).toBeNull();
+    // Am Handy nur ansehen
+    await act(() => store.set({ mobile: true }));
+    expect($(".note-title")).toBeNull();
+    expect($(".note-links select")).toBeNull();
+    expect(text()).toContain("← Alle Notizen");
+    await act(() => store.set({ mobile: false }));
+    // Löschen nimmt die Dateien mit
+    const ids = [n2.pdf!.id, n2.src!.id];
+    const orig = globalThis.confirm;
+    globalThis.confirm = () => true;
+    await click(byText(".note-edit button", "Löschen"));
+    globalThis.confirm = orig;
+    expect(store.project!.notes).toEqual([]);
+    for (const x of ids) expect(await store.blobs.has(x)).toBe(false);
   });
 });

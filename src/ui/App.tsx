@@ -8,6 +8,7 @@ import { Detail } from "./Detail";
 import { BriefDialog, NewProject, OrderDialog, ProjectsDialog, SettingsDialog, TrashDialog, VersionsDialog } from "./Dialogs";
 import { Dialog, fmtDateTime, val } from "./parts";
 import { Report } from "./Report";
+import { NotesView } from "./Notes";
 import { ProcessView } from "./Process";
 import { EditInput, MenuDialog, MenuPick } from "./Sidebar";
 import { BoardView, Filters, ListView, OverviewView, PrereqView, TableView } from "./Views";
@@ -16,6 +17,7 @@ import { BoardView, Filters, ListView, OverviewView, PrereqView, TableView } fro
 const GESAMT_TABS: [View, string, boolean][] = [
   ["uebersicht", "Übersicht", true],
   ["prozesse", "Prozesse", true],
+  ["notizen", "Notizen", true],
   ["liste", "Alle Anforderungen", true],
   ["pre", "Voraussetzungen", true],
 ];
@@ -237,6 +239,7 @@ export function App() {
             <div class="scroll">
               {view === "uebersicht" && <OverviewView s={s} p={p} />}
               {view === "prozesse" && <ProcessView s={s} p={p} ix={ix} />}
+              {view === "notizen" && <NotesView s={s} p={p} />}
               {view === "liste" && <ListView s={s} p={p} ix={ix} reqs={reqs} />}
               {view === "board" && <BoardView s={s} p={p} ix={ix} reqs={reqs} />}
               {view === "tabelle" && <TableView s={s} p={p} ix={ix} reqs={reqs} />}
