@@ -5,6 +5,7 @@ import type { Store } from "../app/store";
 import { cmpKey, uid } from "../domain/model";
 import { PRE_TYPE, PRIO, PRIOS, STATUS, STATUSES, type Attachment, type PreType, type Project, type Req } from "../domain/types";
 import { processesOf } from "../domain/process";
+import { releaseByOrder, releasesOf } from "../domain/release";
 import { fmtDate, sortNotes } from "./Notes";
 import { liveReqs, reqInfo, storyText, type MenuIndex } from "../domain/view";
 import { Check, Chip, fmtDateTime, fmtSize, PrioBadge, StatusDot, val } from "./parts";
@@ -226,8 +227,10 @@ export function Detail({ s, p, ix, r }: { s: Store; p: Project; ix: MenuIndex; r
         {r.impl && (
           <div class={"impl" + (info.changed ? " changed" : "")}>
             <span>
-              <b>{info.changed ? "Geändert seit der Umsetzung" : "Umgesetzt"}</b> <span class="dim">am {fmtDateTime(r.impl.at)}</span>
+              <b>{info.changed ? "Geändert seit der Umsetzung" : "Umgesetzt"}</b>
+              {releaseByOrder(p, r.impl.order)?.doneAt ? <span class="mono"> in {releaseByOrder(p, r.impl.order)!.name}</span> : null} <span class="dim">am {fmtDateTime(r.impl.at)}</span>
             </span>
+            {releasesOf(p, id).length > 1 && <span class="small muted">Gebaut in {releasesOf(p, id).map((x) => x.name).join(", ")}</span>}
             {r.impl.note && <span style="white-space:pre-wrap">{r.impl.note}</span>}
             {info.changed && (
               <span class="small">

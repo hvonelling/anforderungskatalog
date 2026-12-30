@@ -1,6 +1,7 @@
 // Anlegen, Stempeln, Zusammenführen, Import und Export von Projekten.
 
-import type { Attachment, Brief, Color, Frontend, Impl, ImplSnap, MenuNode, Note, Phase, Prereq, Process, Project, Req, Status, Prio, Version } from "./types";
+import { tidyReleases } from "./release";
+import type { Attachment, Brief, Color, Frontend, Impl, ImplSnap, MenuNode, Note, Phase, Prereq, Process, Project, Release, Req, Status, Prio, Version } from "./types";
 import { COLORS, PRIO, STATUS } from "./types";
 
 export function uid(prefix = ""): string {
@@ -39,7 +40,7 @@ export const implSnap = (r: Req): ImplSnap => ({ title: r.title.trim(), desc: r.
 export const changedSinceImpl = (r: Req): boolean => !!r.impl && JSON.stringify(r.impl.snap) !== JSON.stringify(implSnap(r));
 
 export function emptyProject(name: string, now = Date.now()): Project {
-  return { format: 1, id: uid("j"), name, seq: 0, frontends: [mainFrontend()], feAsked: true, brief: emptyBrief(), menu: [], versions: [], prereqs: [], reqs: [], processes: [], notes: [], gone: {}, createdAt: now, deletedAt: null, u: now };
+  return { format: 1, id: uid("j"), name, seq: 0, frontends: [mainFrontend()], feAsked: true, brief: emptyBrief(), menu: [], versions: [], prereqs: [], reqs: [], processes: [], notes: [], releases: [], gone: {}, createdAt: now, deletedAt: null, u: now };
 }
 
 function blankReq(now: number): Req {
@@ -205,6 +206,7 @@ export function stamp(prev: Project, next: Project, now = Date.now()) {
   col(prev.reqs, next.reqs, noU);
   col(prev.processes, next.processes, noU);
   col(prev.notes, next.notes, noU);
+  col(prev.releases, next.releases, noU);
   col(prev.versions, next.versions, (v) => noU({ ...v, phases: undefined }));
   col(
     prev.versions.flatMap((v) => v.phases),
@@ -271,6 +273,7 @@ export function mergeProject(a: Project, b: Project): Project {
     reqs: mergeCol(a.reqs, b.reqs, gone),
     processes: mergeCol(a.processes, b.processes, gone).sort(byOrder),
     notes: mergeCol(a.notes, b.notes, gone).sort(byOrder),
+    releases: mergeCol(a.releases, b.releases, gone),
     gone,
     createdAt: Math.min(a.createdAt, b.createdAt),
     deletedAt: head.deletedAt,
@@ -293,6 +296,7 @@ export function tidy(p: Project): Project {
     p.reqs = [];
     p.processes = [];
     p.notes = [];
+    p.releases = [];
     p.gone = {};
     return p;
   }
@@ -376,6 +380,8 @@ export function tidy(p: Project): Project {
   }
   // Notizen: nur Verknüpfungen zu vorhandenen Anforderungen, jede einmal.
   for (const n of p.notes) n.reqIds = [...new Set(n.reqIds)].filter((id) => reqs.has(id));
+  // Versionen: Namen eindeutig, nur vorhandene Anforderungen.
+  tidyReleases(p);
   return p;
 }
 
@@ -521,6 +527,17 @@ export function normalizeProject(raw: unknown, now = Date.now()): Project {
         u: num(x.u, now),
       };
     }),
+    releases: arr(j.releases).map(
+      (x): Release => ({
+        id: str(x.id),
+        name: str(x.name),
+        at: num(x.at, now),
+        scope: str(x.scope),
+        reqIds: strs(x.reqIds),
+        doneAt: typeof x.doneAt === "number" ? x.doneAt : null,
+        u: num(x.u, now),
+      }),
+    ),
     gone: j.gone && typeof j.gone === "object" ? (j.gone as Record<string, number>) : {},
     createdAt: num(j.createdAt, now),
     deletedAt: typeof j.deletedAt === "number" ? j.deletedAt : null,
@@ -626,7 +643,8 @@ export function importProject(raw: unknown, now = Date.now()): { project: Projec
       a.id = id;
     }
   }
-  for (const x of [...p.frontends, ...p.menu, ...p.versions, ...p.versions.flatMap((v) => v.phases), ...p.prereqs, ...p.processes, ...p.notes]) x.u = now;
+  for (const x of p.releases) x.reqIds = x.reqIds.map((id) => map.get(id)).filter((id): id is string => !!id);
+  for (const x of [...p.frontends, ...p.menu, ...p.versions, ...p.versions.flatMap((v) => v.phases), ...p.prereqs, ...p.processes, ...p.notes, ...p.releases]) x.u = now;
   p.gone = {};
   p.createdAt = now;
   p.deletedAt = null;

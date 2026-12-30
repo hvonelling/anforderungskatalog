@@ -91,7 +91,7 @@ describe("Auftrag", () => {
   it("gibt es auch als lesbaren Text", () => {
     const { p, v, ph1 } = setup();
     const md = orderMarkdown(buildOrder(p, v.id, ph1.id)!);
-    expect(md).toContain("# Umsetzungsauftrag: Kundenportal (Beispiel)");
+    expect(md).toContain("# Umsetzungsauftrag V0.01: Kundenportal (Beispiel)");
     expect(md).toContain("### REQ-002 Anmeldung mit Firmenkonto (SSO)");
     expect(md).toContain("- [ ] Abmeldung beendet auch die SSO-Sitzung");
     expect(md).toContain("- SSO-Schnittstelle zum Identity Provider (Technisch, offen)");
@@ -152,7 +152,7 @@ describe("Rückmeldung", () => {
     expect(r.criteria.map((c) => [c.text, c.done, !!c.tested])).toEqual([["Login-Button „Mit Firmenkonto anmelden“", false, true], ["Abmeldung beendet auch die SSO-Sitzung", false, false], ["Neu geklärt", false, false]]);
     expect(r.impl).toMatchObject({ at: 7000, order: "auftrag-2026-10-09-abcde", note: "Gebaut." });
     expect(r.impl!.snap.criteria.length).toBe(3);
-    expect(r.history[0]).toMatchObject({ from: "Rückmeldung", to: "Zu prüfen: Gebaut." });
+    expect(r.history[0]).toMatchObject({ from: "Rückmeldung V0.01", to: "Zu prüfen: Gebaut." });
     expect(changedSinceImpl(r)).toBe(false);
   });
 

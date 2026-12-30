@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.{ts,tsx}"],
+    // Ab Node 25 hat Node einen eigenen localStorage, der ohne Speicherdatei leer bleibt und den von jsdom verdeckt.
+    poolOptions: { forks: { execArgv: process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage") ? ["--no-experimental-webstorage"] : [] } },
   },
 } as never);

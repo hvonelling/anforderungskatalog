@@ -1781,6 +1781,12 @@ table.t tbody tr.on {
   margin: 0;
   padding-left: 18px;
 }
+/* Versionen im Umsetzungsdialog: lange Listen scrollen innerhalb des Dialogs */
+.release-list {
+  max-height: 320px;
+  overflow: auto;
+  padding-right: 4px;
+}
 
 .only-mobile {
   display: none;

@@ -405,7 +405,8 @@ describe("Oberfläche", () => {
     await store.blobs.put("abild", bytes);
     await act(() => store.upd(admin.id, (r) => r.attachments.push({ id: "abild", name: "maske.png", type: "image/png", size: 7 })));
     const z = (await store.buildOrderZip(v.id, v.phases[0].id))!;
-    expect(z.name).toMatch(/^Energieportal-auftrag-\d{4}-\d\d-\d\d-[a-z0-9]{5}\.zip$/);
+    // Name mit Version, passt weiter auf „*-auftrag-*.zip“ (Befehl /umsetzen)
+    expect(z.name).toMatch(/^Energieportal-V0\.01-auftrag-\d{4}-\d\d-\d\d-[a-z0-9]{5}\.zip$/);
     expect(z.missing).toBe(0);
     expect(z.count).toBeGreaterThan(0);
     const text = new TextDecoder("latin1").decode(z.bytes);

@@ -118,12 +118,17 @@ export function gapPred(p: Project, key: GapKey): (r: Req) => boolean {
 
 // ---------------------------------------------------------------- Filter
 
+/** Wert des Versionsfilters für „nicht eingeplant“ (ohne Version oder mit gelöschter Version) */
+export const NO_VERSION = "__ohne";
+
 export interface Filters {
   /** null = alle Frontends */
   feId?: string | null;
   menuId: string | null;
   prio: Prio | "";
   status: Status | "";
+  /** eingeplante Version: "" = alle, NO_VERSION = nicht eingeplant, sonst Kennung der Version */
+  version?: string;
   search: string;
   gap: GapKey | null;
 }
@@ -133,12 +138,17 @@ export function filterReqs(p: Project, ix: MenuIndex, f: Filters): Req[] {
   const q = f.search.trim().toLowerCase();
   const gap = f.gap ? gapPred(p, f.gap) : null;
   const fe = f.feId && p.frontends.some((x) => x.id === f.feId) ? f.feId : null;
+  const verIds = new Set(p.versions.map((v) => v.id));
+  // Eine inzwischen gelöschte Version filtert nicht mehr.
+  const ver = f.version === NO_VERSION || (f.version && verIds.has(f.version)) ? f.version : "";
+  const planned = (r: Req) => !!r.versionId && verIds.has(r.versionId);
   return liveReqs(p).filter(
     (r) =>
       (!fe || inFrontend(r, fe)) &&
       (!scope || (r.menuId !== null && scope.has(r.menuId))) &&
       (!f.prio || r.prio === f.prio) &&
       (!f.status || r.status === f.status) &&
+      (!ver || (ver === NO_VERSION ? !planned(r) : r.versionId === ver)) &&
       (!gap || gap(r)) &&
       (!q || (r.key + " " + r.title + " " + r.desc).toLowerCase().includes(q)),
   );

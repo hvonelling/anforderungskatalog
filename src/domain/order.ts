@@ -4,7 +4,8 @@
 // Verweise sind aufgelöst, der Steckbrief liegt bei. Nach der Umsetzung kommt eine Rückmeldung zurück,
 // die Status, erfüllte Kriterien, Notizen und geklärte Ergänzungen in den Katalog überträgt.
 
-import { changedSinceImpl, cmpKey, implSnap, newReq, nextOrder, storySentence, uid } from "./model";
+import { changedSinceImpl, cmpKey, implSnap, newReq, nextOrder, storySentence, uid, vpLabel } from "./model";
+import { completeRelease, importReleases, nextReleaseName, orderDate, releaseByOrder, releaseName, releaseNo } from "./release";
 import { BRIEF_FIELDS, PRE_TYPE, PRIO, STATUS, type Attachment, type ImplSnap, type Prio, type Project, type Req, type Status, type Story } from "./types";
 import { liveReqs, menuIndex, partsOf, withParts } from "./view";
 
@@ -36,6 +37,8 @@ export interface OrderReq {
 export interface Order {
   format: typeof ORDER_FORMAT;
   id: string;
+  /** fortlaufender Name der Version, die dieser Auftrag ergibt (V0.01, V0.02 …) */
+  name: string;
   createdAt: string;
   project: { id: string; name: string };
   version: { id: string; name: string };
@@ -115,6 +118,7 @@ export function buildOrder(p: Project, versionId: string, phaseId: string, now =
   return {
     format: ORDER_FORMAT,
     id: "auftrag-" + stamp.slice(0, 10) + "-" + uid().slice(0, 5),
+    name: nextReleaseName(p),
     createdAt: stamp,
     project: { id: p.id, name: p.name },
     version: { id: v.id, name: v.name },
@@ -137,7 +141,7 @@ export function buildOrder(p: Project, versionId: string, phaseId: string, now =
 /** Der Auftrag als lesbarer Text (liegt als AUFTRAG.md neben der JSON-Datei). */
 export function orderMarkdown(o: Order): string {
   const L: string[] = [];
-  L.push(`# Umsetzungsauftrag: ${o.project.name}`, "", `${o.version.name} · ${o.phase.name} · erstellt ${o.createdAt.slice(0, 10)} · Kennung ${o.id}`, "");
+  L.push(`# Umsetzungsauftrag ${o.name}: ${o.project.name}`, "", `${o.version.name} · ${o.phase.name} · erstellt ${o.createdAt.slice(0, 10)} · Kennung ${o.id}`, "");
   L.push("Maßgeblich ist `auftrag.json`. Diese Datei zeigt denselben Inhalt in lesbarer Form.", "");
   L.push("## Steckbrief", "");
   for (const [k, v] of Object.entries(o.brief)) L.push(`**${k}:** ${v || "_nicht angegeben_"}`, "");
@@ -233,6 +237,18 @@ export interface FeedbackNewReq {
   /** vorläufige Kennungen der Anforderungen, auf denen diese aufbaut; erscheinen als Satz in der Beschreibung */
   after: string[];
 }
+/** Frühere Version, die eine Rückmeldung nachträglich benennt (Aufträge aus der Zeit vor der Zählung). */
+export interface FeedbackRelease {
+  orderId: string;
+  /** V0.01 … */
+  name: string;
+  /** Erstellung des Auftrags (ms) */
+  at: number;
+  /** Version und Phase, z. B. „V1.0 · Phase 1 - Zähler- & Liegenschaftsliste“ */
+  scope: string;
+  /** interne Kennungen der damals umgesetzten Anforderungen */
+  reqIds: string[];
+}
 export interface Feedback {
   format: typeof FEEDBACK_FORMAT;
   orderId: string;
@@ -242,13 +258,15 @@ export interface Feedback {
   items: FeedbackItem[];
   /** fehlt bei älteren Rückmeldungen */
   newRequirements?: FeedbackNewReq[];
+  /** frühere Versionen nachträglich benennen; fehlt meist */
+  releases?: FeedbackRelease[];
 }
 
 const PRIO_NAMES: Record<string, Prio> = { m: "M", must: "M", s: "S", should: "S", c: "C", could: "C", w: "W", "won't": "W", "won’t": "W", wont: "W" };
 
 export function parseFeedback(raw: unknown): Feedback {
   const j = raw as Record<string, unknown>;
-  if (!j || typeof j !== "object" || j.format !== FEEDBACK_FORMAT || !(Array.isArray(j.items) || Array.isArray(j.newRequirements))) throw new Error("Datei ist keine Rückmeldung.");
+  if (!j || typeof j !== "object" || j.format !== FEEDBACK_FORMAT || !(Array.isArray(j.items) || Array.isArray(j.newRequirements) || Array.isArray(j.releases))) throw new Error("Datei ist keine Rückmeldung.");
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const newRequirements = (Array.isArray(j.newRequirements) ? (j.newRequirements as Record<string, unknown>[]) : [])
@@ -277,6 +295,17 @@ export function parseFeedback(raw: unknown): Feedback {
     createdAt: typeof j.createdAt === "string" ? j.createdAt : undefined,
     summary: typeof j.summary === "string" ? j.summary : undefined,
     newRequirements,
+    releases: (Array.isArray(j.releases) ? (j.releases as Record<string, unknown>[]) : [])
+      .filter((x) => x && typeof x === "object" && str(x.orderId) && releaseNo(str(x.name)))
+      .map(
+        (x): FeedbackRelease => ({
+          orderId: str(x.orderId),
+          name: releaseName(releaseNo(str(x.name))),
+          at: Date.parse(str(x.createdAt)) || orderDate(str(x.orderId)) || 0,
+          scope: str(x.scope),
+          reqIds: strs(x.reqIds),
+        }),
+      ),
     items: ((Array.isArray(j.items) ? j.items : []) as Record<string, unknown>[])
       .filter((x) => x && typeof x === "object" && typeof x.id === "string")
       .map((x) => {
@@ -332,6 +361,10 @@ export interface NewReqPlan {
 export interface FeedbackPreview {
   /** passt die Rückmeldung zu diesem Projekt? */
   projectOk: boolean;
+  /** Name, unter dem dieser Auftrag als Version vermerkt wird; null = die Rückmeldung meldet nichts Umgesetztes */
+  release: string | null;
+  /** frühere Versionen, die die Rückmeldung benennt; count = gefundene Anforderungen */
+  releases: { name: string; at: number; scope: string; count: number; known: boolean }[];
   changes: FeedbackChange[];
   /** Einträge, deren Anforderung es nicht (mehr) gibt */
   unknown: string[];
@@ -402,7 +435,31 @@ export function previewFeedback(p: Project, f: Feedback): FeedbackPreview {
     });
   }
   changes.sort((a, b) => cmpKey(a.key, b.key));
-  return { projectOk: f.projectId === p.id, changes, unknown, added: planNewReqs(p, f.newRequirements ?? []) };
+  const ids = new Set(p.reqs.map((r) => r.id));
+  return {
+    projectOk: f.projectId === p.id,
+    release: builtIds(p, f).length ? releaseFor(p, f) : null,
+    releases: (f.releases ?? []).map((x) => ({ name: x.name, at: x.at, scope: x.scope, count: x.reqIds.filter((id) => ids.has(id)).length, known: !!releaseByOrder(p, x.orderId)?.doneAt })),
+    changes,
+    unknown,
+    added: planNewReqs(p, f.newRequirements ?? []),
+  };
+}
+
+/** Anforderungen, die die Rückmeldung als umgesetzt oder teilweise umgesetzt meldet. */
+function builtIds(p: Project, f: Feedback): string[] {
+  return f.items.filter((it) => (it.status === "review" || it.status === "wip") && p.reqs.some((r) => r.id === it.id && !r.deletedAt)).map((it) => it.id);
+}
+/** Name, den der Auftrag der Rückmeldung als Version bekommt (ohne etwas zu ändern). */
+function releaseFor(p: Project, f: Feedback): string {
+  const known = releaseByOrder(p, f.orderId);
+  const listed = f.releases?.find((x) => x.orderId === f.orderId);
+  if (listed) return listed.name;
+  const taken = new Set(p.releases.filter((r) => r !== known).map((r) => r.name));
+  for (const x of f.releases ?? []) taken.add(x.name);
+  if (known && releaseNo(known.name) && !taken.has(known.name)) return known.name;
+  const max = [...taken].reduce((m, x) => Math.max(m, releaseNo(x)), 0);
+  return releaseName(max + 1);
 }
 
 /**
@@ -411,6 +468,12 @@ export function previewFeedback(p: Project, f: Feedback): FeedbackPreview {
  */
 export function applyFeedback(p: Project, f: Feedback, now = Date.now()): number {
   let n = 0;
+  // Zuerst frühere Versionen benennen, dann diesen Auftrag als Version vermerken.
+  if (f.releases?.length) importReleases(p, f.releases, now);
+  const built = builtIds(p, f);
+  const first = p.reqs.find((r) => r.id === built[0]);
+  const rel = built.length && f.orderId ? completeRelease(p, f.orderId, { at: orderDate(f.orderId) ?? (f.createdAt ? Date.parse(f.createdAt) || now : now), scope: first ? vpLabel(p, first.versionId, first.phaseId) : "", reqIds: built }, now) : null;
+  const from = "Rückmeldung" + (rel ? " " + rel.name : "");
   for (const it of f.items) {
     const r = p.reqs.find((x) => x.id === it.id && !x.deletedAt);
     if (!r) continue;
@@ -432,7 +495,7 @@ export function applyFeedback(p: Project, f: Feedback, now = Date.now()): number
     const note = (it.note ?? "").trim();
     if (it.status === "review") r.impl = { at: now, order: f.orderId, note, snap: implSnap(r) };
     // Die Notiz steht zusätzlich im Verlauf, damit sie auch bei „teilweise“ oder „nicht begonnen“ sichtbar bleibt.
-    if (note) r.history.unshift({ date: new Date(now).toISOString(), from: "Rückmeldung", to: STATUS[r.status].label + ": " + note });
+    if (note) r.history.unshift({ date: new Date(now).toISOString(), from, to: STATUS[r.status].label + ": " + note });
   }
   // Neue Anforderungen: fehlende Phasen anlegen, dann anlegen in Reihenfolge der Datei.
   const plans = planNewReqs(p, f.newRequirements ?? []).filter((x) => !x.exists);

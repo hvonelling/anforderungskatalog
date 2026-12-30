@@ -3,6 +3,7 @@
 import { useRef, useState } from "preact/hooks";
 import type { Store } from "../app/store";
 import { planOrder, previewFeedback } from "../domain/order";
+import { nextReleaseName } from "../domain/release";
 import { BRIEF_FIELDS, PRIO, STATUS, type Project } from "../domain/types";
 import { liveReqs, trashedReqs } from "../domain/view";
 import { randomPassword } from "../storage/crypto";
@@ -361,13 +362,30 @@ function FeedbackPreviewBox({ s, p }: { s: Store; p: Project }) {
   const pre = previewFeedback(p, f);
   const leer = (c: (typeof pre.changes)[number]) => !c.statusTo && !c.criteriaTested.length && !c.criteriaReopened.length && !c.criteriaAdded.length && !c.descChanged && !c.note;
   const fresh = pre.added.filter((x) => !x.exists);
-  const nothing = pre.changes.every(leer) && fresh.length === 0;
+  const nothing = pre.changes.every(leer) && fresh.length === 0 && pre.releases.length === 0;
   const newPhases = [...new Set(fresh.filter((x) => x.newPhase).map((x) => x.where))];
   return (
     <div class="vbox">
-      <span style="font-weight:600">Vorschau der Rückmeldung {f.orderId && <span class="mono dim">{f.orderId}</span>}</span>
+      <span style="font-weight:600">
+        Vorschau der Rückmeldung {pre.release && <span class="mono">{pre.release}</span>} {f.orderId && <span class="mono dim">{f.orderId}</span>}
+      </span>
       {!pre.projectOk && <div class="err-box">Diese Rückmeldung gehört zu einem anderen Projekt. Bitte das passende Projekt öffnen.</div>}
       {f.summary && <span class="small muted" style="white-space:pre-wrap">{f.summary}</span>}
+      {pre.release && <span class="small">Der Auftrag wird als Version <b class="mono">{pre.release}</b> vermerkt.</span>}
+      {pre.releases.length > 0 && (
+        <div class="fb-row">
+          <span style="font-weight:600">Frühere Aufträge werden als Versionen benannt: {pre.releases.length}</span>
+          <ul class="small">
+            {pre.releases.map((x) => (
+              <li key={x.name}>
+                <span class="mono">{x.name}</span> · {x.at ? fmtDay(x.at) : "ohne Datum"}
+                {x.scope ? " · " + x.scope : ""} · {x.count} {x.count === 1 ? "Anforderung" : "Anforderungen"}
+                {x.known && <span class="dim"> · schon benannt, wird aktualisiert</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {pre.changes.map((c) => (
         <div key={c.id} class="fb-row">
           <span>
@@ -422,6 +440,52 @@ function FeedbackPreviewBox({ s, p }: { s: Store; p: Project }) {
       </div>
       <span class="note">Umgesetzte Anforderungen bekommen den Status „Zu prüfen“. „Erledigt“ setzt du selbst nach deiner Abnahme.</span>
     </div>
+  );
+}
+
+const fmtDay = (t: number) => new Date(t).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+/** Bisherige Versionen, die jüngste oben. Exportierte Aufträge ohne Rückmeldung lassen sich verwerfen. */
+function ReleaseList({ s, p }: { s: Store; p: Project }) {
+  if (!p.releases.length) return null;
+  const keyOf = new Map(p.reqs.map((r) => [r.id, r.key]));
+  const list = [...p.releases].reverse();
+  return (
+    <>
+      <span class="label" style="margin-top:6px">
+        3 · Versionen
+      </span>
+      <div class="vbox release-list" aria-label="Versionen">
+        {list.map((x) => (
+          <div key={x.id} class="fb-row">
+            <span>
+              <b class="mono">{x.name}</b> <span class="dim">· {fmtDay(x.at)}</span>
+              {x.scope && <span class="muted"> · {x.scope}</span>}
+              {x.doneAt === null ? (
+                <>
+                  <span class="warn"> · exportiert, Rückmeldung steht aus</span>{" "}
+                  <button type="button" class="linklike" title="Auftrag verwerfen, die Nummer wird wieder frei" onClick={() => s.discardOrder(x.id)}>
+                    verwerfen
+                  </button>
+                </>
+              ) : (
+                <span class="dim"> · {x.reqIds.length} {x.reqIds.length === 1 ? "Anforderung" : "Anforderungen"}</span>
+              )}
+            </span>
+            {x.reqIds.length > 0 && (
+              <span class="small mono muted">
+                {x.reqIds
+                  .map((id) => keyOf.get(id) ?? "")
+                  .filter(Boolean)
+                  .sort((a, b) => a.localeCompare(b, "de", { numeric: true }))
+                  .join(" · ")}
+              </span>
+            )}
+            <span class="tiny dim mono">{x.id}</span>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -490,13 +554,15 @@ export function OrderDialog({ s, p }: { s: Store; p: Project }) {
                 setBusy(false);
               }}
             >
-              {busy ? "Stelle zusammen …" : "Auftrag exportieren (ZIP)"}
+              {busy ? "Stelle zusammen …" : "Auftrag " + nextReleaseName(p) + " exportieren (ZIP)"}
             </button>
             <button type="button" class="btn" onClick={() => s.set({ dialog: "brief" })}>
               Steckbrief
             </button>
           </div>
-          <span class="note">Die ZIP-Datei enthält auftrag.json, eine lesbare AUFTRAG.md und die Anhänge der Anforderungen. Lass sie im Ordner Downloads liegen, der Befehl /umsetzen nimmt die neueste.</span>
+          <span class="note">
+            Die ZIP-Datei enthält auftrag.json, eine lesbare AUFTRAG.md und die Anhänge der Anforderungen. Lass sie im Ordner Downloads liegen, der Befehl /umsetzen nimmt die neueste. Jeder Auftrag ergibt eine Version, fortlaufend benannt; fest wird der Name mit der Rückmeldung.
+          </span>
         </div>
       )}
 
@@ -513,6 +579,7 @@ export function OrderDialog({ s, p }: { s: Store; p: Project }) {
           <span class="small dim">Du siehst erst eine Vorschau, geändert wird nichts ohne deine Bestätigung.</span>
         </div>
       )}
+      <ReleaseList s={s} p={p} />
       <input
         ref={fileRef}
         type="file"

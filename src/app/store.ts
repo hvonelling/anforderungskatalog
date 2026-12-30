@@ -3,7 +3,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { allAttachments, clone, demoProject, emptyProject, EXPORT_FORMAT, importProject, mergeProject, moveReq, newPart, newReq, nextOrder, removeFrontend, rootsToFrontends, setParent, stamp, tidy, uid, unplan, type ExportFile } from "../domain/model";
 import type { Attachment, Brief, Color, Note, PreType, Prereq, Prio, Process, Project, Req, Status } from "../domain/types";
-import { applyFeedback, attachmentFile, buildOrder, orderMarkdown, parseFeedback, planOrder, type Feedback } from "../domain/order";
+import { applyFeedback, attachmentFile, buildOrder, orderMarkdown, parseFeedback, planOrder, type Feedback, type Order } from "../domain/order";
+import { discardRelease, reserveRelease } from "../domain/release";
 import type { GapKey, SortKey } from "../domain/view";
 import { dataUrlToBytes, idbBlobs, type BlobStore } from "../storage/blobs";
 import { b64 } from "../storage/crypto";
@@ -34,6 +35,8 @@ export interface Ui {
   search: string;
   fPrio: Prio | "";
   fStatus: Status | "";
+  /** eingeplante Version: "" = alle, NO_VERSION = nicht eingeplant */
+  fVersion: string;
   gap: GapKey | null;
   sortKey: SortKey;
   sortDir: 1 | -1;
@@ -95,6 +98,7 @@ export class Store {
       search: "",
       fPrio: "",
       fStatus: "",
+      fVersion: "",
       gap: null,
       sortKey: "key",
       sortDir: 1,
@@ -209,7 +213,7 @@ export class Store {
 
   selectProject(id: string | null) {
     this.savePrefs({ projectId: id });
-    this.set({ projectId: id, selFe: null, selMenu: null, selReq: null, selProc: null, selStep: null, selNote: null, boardVersion: null, gap: null, search: "", fPrio: "", fStatus: "", report: null, reportFe: null, orderPhase: null, feedback: null, editMenu: null, editFe: null, colorMenu: null });
+    this.set({ projectId: id, selFe: null, selMenu: null, selReq: null, selProc: null, selStep: null, selNote: null, boardVersion: null, gap: null, search: "", fPrio: "", fStatus: "", fVersion: "", report: null, reportFe: null, orderPhase: null, feedback: null, editMenu: null, editFe: null, colorMenu: null });
   }
   private addProject(p: Project) {
     this.projects = [...this.projects, p];
@@ -303,7 +307,7 @@ export class Store {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   /** Auftrag für eine Phase als ZIP zusammenstellen: auftrag.json, AUFTRAG.md und die Anhänge als Dateien. */
-  async buildOrderZip(versionId: string, phaseId: string): Promise<{ name: string; bytes: Uint8Array; missing: number; count: number } | null> {
+  async buildOrderZip(versionId: string, phaseId: string): Promise<{ name: string; bytes: Uint8Array; missing: number; count: number; order: Order } | null> {
     const p = this.project;
     const order = p && buildOrder(p, versionId, phaseId);
     if (!p || !order) return null;
@@ -318,14 +322,27 @@ export class Store {
         if (bytes) entries.push({ path: attachmentFile(r, a, i), bytes });
         else missing++;
       }
-    const name = (fileSlug(p.name) || "projekt") + "-" + order.id + ".zip";
-    return { name, bytes: zip(entries), missing, count: order.requirements.length };
+    // Der Name bleibt auf „*-auftrag-*.zip“, danach sucht der Befehl /umsetzen in den Downloads.
+    const name = (fileSlug(p.name) || "projekt") + "-" + order.name + "-" + order.id + ".zip";
+    return { name, bytes: zip(entries), missing, count: order.requirements.length, order };
   }
   async exportOrder(versionId: string, phaseId: string) {
     const z = await this.buildOrderZip(versionId, phaseId);
     if (!z) return;
     this.download(z.bytes, z.name, "application/zip");
-    this.flash("Auftrag mit " + z.count + " Anforderungen exportiert" + (z.missing ? ", " + z.missing + " Anhänge fehlen (nicht auf diesem Gerät)" : ""));
+    // Nummer vormerken; fest wird sie mit der Rückmeldung.
+    const o = z.order;
+    this.edit((p) => {
+      reserveRelease(p, o.id, Date.parse(o.createdAt), o.version.name + " · " + o.phase.name);
+    });
+    this.flash("Auftrag " + o.name + " mit " + z.count + " Anforderungen exportiert" + (z.missing ? ", " + z.missing + " Anhänge fehlen (nicht auf diesem Gerät)" : ""));
+  }
+  /** Exportierten Auftrag ohne Rückmeldung verwerfen: Seine Nummer wird wieder frei. */
+  discardOrder(orderId: string) {
+    const name = this.project?.releases.find((r) => r.id === orderId && r.doneAt === null)?.name;
+    if (!name) return;
+    this.edit((p) => discardRelease(p, orderId));
+    this.flash("Auftrag " + name + " verworfen");
   }
   /** Rückmeldung einlesen. Übernommen wird sie erst nach Bestätigung in der Vorschau. */
   async loadFeedback(file: File) {
@@ -339,11 +356,16 @@ export class Store {
     const f = this.ui.feedback;
     if (!f) return;
     let n = 0;
+    let name = "";
     this.edit((p) => {
       n = applyFeedback(p, f);
+      name = p.releases.find((r) => r.id === f.orderId && r.doneAt !== null)?.name ?? "";
     });
     this.set({ feedback: null });
-    this.flash("Rückmeldung für " + n + " Anforderungen übernommen");
+    const versions = f.releases?.length ?? 0;
+    this.flash(
+      [n ? "Rückmeldung " + (name ? name + " " : "") + "für " + n + " Anforderungen übernommen" : "", versions ? versions + (versions === 1 ? " Version" : " Versionen") + " benannt" : ""].filter(Boolean).join(", ") || "Rückmeldung übernommen",
+    );
   }
 
   // ------------------------------------------------------------ Anforderungen
@@ -354,7 +376,7 @@ export class Store {
     this.edit((p) => {
       id = newReq(p, menu && p.menu.some((m) => m.id === menu) ? menu : null, this.ui.selFe).id;
     });
-    if (id) this.set({ selReq: id, gap: null, search: "", fPrio: "", fStatus: "", view: GESAMT_ONLY.includes(this.view) ? "liste" : this.view });
+    if (id) this.set({ selReq: id, gap: null, search: "", fPrio: "", fStatus: "", fVersion: "", view: GESAMT_ONLY.includes(this.view) ? "liste" : this.view });
   };
   move(reqId: string, versionId: string | null, phaseId: string | null) {
     this.edit((p) => moveReq(p, reqId, versionId, phaseId));

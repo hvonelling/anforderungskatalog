@@ -3,7 +3,7 @@
 import { useState } from "preact/hooks";
 import type { Store } from "../app/store";
 import { PRIO, PRIOS, STATUS, STATUSES, type PreType, type Project, type Req } from "../domain/types";
-import { boardColumns, GAPS, groupByMenu, liveReqs, overview, reqInfo, sortTable, tableHeaders, type MenuIndex, type Progress, type ReqInfo } from "../domain/view";
+import { boardColumns, GAPS, groupByMenu, liveReqs, NO_VERSION, overview, reqInfo, sortTable, tableHeaders, type MenuIndex, type Progress, type ReqInfo } from "../domain/view";
 import { processInfo } from "../domain/process";
 import { Check, Chip, PrioBadge, StatusDot, val } from "./parts";
 
@@ -104,6 +104,35 @@ export function Filters({ s, ix, count }: { s: Store; ix: MenuIndex; count: numb
           </Chip>
         ))}
       </div>
+      <VersionFilter s={s} />
+    </div>
+  );
+}
+
+/** Alle Anforderungen einer Version zeigen (aus der Übersicht). */
+const showVersion = (s: Store, version: string) => () => s.set({ selFe: null, selMenu: null, view: "liste", gap: null, fPrio: "", fStatus: "", fVersion: version, search: "" });
+
+/** Filter nach eingeplanter Version. Im Board nicht, dort wählt man die Version oben. */
+function VersionFilter({ s }: { s: Store }) {
+  const versions = s.project?.versions ?? [];
+  if (!versions.length || s.view === "board") return null;
+  const cur = s.ui.fVersion === NO_VERSION || versions.some((v) => v.id === s.ui.fVersion) ? s.ui.fVersion : "";
+  return (
+    <div class="set" aria-label="Version">
+      <span class="tiny dim" style="margin-right:4px">
+        Version
+      </span>
+      <Chip on={cur === ""} onClick={() => s.set({ fVersion: "" })}>
+        Alle
+      </Chip>
+      {versions.map((v) => (
+        <Chip key={v.id} mono on={cur === v.id} onClick={() => s.set({ fVersion: v.id })}>
+          {v.name}
+        </Chip>
+      ))}
+      <Chip on={cur === NO_VERSION} onClick={() => s.set({ fVersion: NO_VERSION })} title="Ohne eingeplante Version">
+        Nicht eingeplant
+      </Chip>
     </div>
   );
 }
@@ -496,7 +525,7 @@ export function OverviewView({ s, p }: { s: Store; p: Project }) {
             <Legend />
           </div>
           {o.frontends.map((f) => (
-            <ProgRow key={f.id} name={f.name} g={f.p} onClick={() => s.set({ selFe: f.id, selMenu: null, view: "liste", gap: null, fPrio: "", fStatus: "", search: "" })} />
+            <ProgRow key={f.id} name={f.name} g={f.p} onClick={() => s.set({ selFe: f.id, selMenu: null, view: "liste", gap: null, fPrio: "", fStatus: "", fVersion: "", search: "" })} />
           ))}
           <div class="note" style="padding:10px 16px">
             Gezählt wird jede Anforderung in dem Frontend, in dem sie liegt. „Betrifft auch“ zählt hier nicht mit.
@@ -511,13 +540,13 @@ export function OverviewView({ s, p }: { s: Store; p: Project }) {
         </div>
         {o.versions.map((v) => (
           <div key={v.id}>
-            <ProgRow name={v.name} g={v.p} head />
+            <ProgRow name={v.name} g={v.p} head onClick={showVersion(s, v.id)} />
             {v.phases.map((ph) => (
               <ProgRow key={ph.id} name={ph.name} g={ph.p} sub />
             ))}
           </div>
         ))}
-        {o.unplanned.total > 0 && <ProgRow name="Nicht eingeplant" g={o.unplanned} head />}
+        {o.unplanned.total > 0 && <ProgRow name="Nicht eingeplant" g={o.unplanned} head onClick={showVersion(s, NO_VERSION)} />}
         {o.versions.length === 0 && o.unplanned.total === 0 && (
           <div class="dim" style="padding:16px">
             Noch keine Anforderungen und Versionen.
@@ -541,7 +570,7 @@ export function OverviewView({ s, p }: { s: Store; p: Project }) {
             type="button"
             class={"gap-row" + (g.count ? "" : " zero")}
             disabled={!g.count}
-            onClick={() => s.set({ gap: g.key, view: "liste", selFe: null, selMenu: null, fPrio: "", fStatus: "", search: "" })}
+            onClick={() => s.set({ gap: g.key, view: "liste", selFe: null, selMenu: null, fPrio: "", fStatus: "", fVersion: "", search: "" })}
           >
             <b class={g.count ? "warn" : ""}>{g.count}</b>
             <span>

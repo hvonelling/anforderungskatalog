@@ -178,6 +178,25 @@ export interface Note {
   o: number;
   u: number;
 }
+/**
+ * Umgesetzte Version eines Projekts: ein Auftrag an Claude, fortlaufend benannt V0.01, V0.02 …
+ * Die Nummer bekommt der Auftrag beim Export; fest wird sie mit der Rückmeldung.
+ */
+export interface Release {
+  /** Kennung des Auftrags, z. B. auftrag-2026-12-30-0gwzp */
+  id: string;
+  /** V0.01, V0.02 … */
+  name: string;
+  /** Erstellung des Auftrags (ms) */
+  at: number;
+  /** Version und Phase des Auftrags, z. B. „V1.0 · Phase 4 - Feinschliff“ */
+  scope: string;
+  /** Anforderungen, die mit dieser Version umgesetzt oder teilweise umgesetzt wurden */
+  reqIds: string[];
+  /** Zeitpunkt der Rückmeldung; null = exportiert, Rückmeldung steht noch aus */
+  doneAt: number | null;
+  u: number;
+}
 export interface Project {
   format: 1;
   id: string;
@@ -195,6 +214,8 @@ export interface Project {
   reqs: Req[];
   processes: Process[];
   notes: Note[];
+  /** Umgesetzte Versionen (Aufträge), älteste zuerst */
+  releases: Release[];
   /** Löschmarken: Datensatz-ID → Löschzeitpunkt */
   gone: Record<string, number>;
   createdAt: number;
