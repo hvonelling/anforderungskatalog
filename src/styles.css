@@ -501,6 +501,8 @@ textarea:focus-visible,
   height: 100dvh;
   display: grid;
   grid-template-rows: auto auto auto minmax(0, 1fr);
+  /* Die Spalte ist so breit wie das Fenster, nicht wie der breiteste Inhalt (sonst ragt am iPhone alles rechts hinaus) */
+  grid-template-columns: minmax(0, 1fr);
   background: var(--bg);
 }
 /* Kopf: dunkle Leiste */
