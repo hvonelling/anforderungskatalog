@@ -101,8 +101,9 @@ export function App() {
   const ix = menuIndex(p);
   const view = s.view;
   const selFe = s.selFe;
-  // Das Board zeigt immer eine Version; dort gilt der Versionsfilter nicht.
-  const reqs = filterReqs(p, ix, { feId: selFe, menuId: ui.selMenu, prio: ui.fPrio, status: ui.fStatus, version: view === "board" ? "" : ui.fVersion, search: ui.search, gap: ui.gap });
+  // Das Board zeigt immer eine Version mit ihren Phasen; dort gelten Versions- und Phasenfilter nicht.
+  const board = view === "board";
+  const reqs = filterReqs(p, ix, { feId: selFe, menuId: ui.selMenu, prio: ui.fPrio, status: ui.fStatus, version: board ? "" : ui.fVersion, phase: board ? "" : ui.fPhase, search: ui.search, gap: ui.gap });
   // Projekte aus der Zeit vor den Frontends: einmal fragen, ob die Hauptmenüpunkte Frontends sind.
   const askFrontends = !p.feAsked && !ui.dialog && !ui.report;
   const rootNames = askFrontends ? p.menu.filter((m) => !m.parent).map((m) => m.name) : [];

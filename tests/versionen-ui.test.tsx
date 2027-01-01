@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// Oberfläche: Filter nach Version unter „Gesamt“ und Versionen der Umsetzung im Dialog „Umsetzung mit Claude“.
+// Oberfläche: Filter nach Version und Phase unter „Gesamt“ und Versionen der Umsetzung im Dialog „Umsetzung mit Claude“.
 
 import { render } from "preact";
 import { act } from "preact/test-utils";
 import { beforeAll, describe, expect, it } from "vitest";
 import { store } from "../src/app/store";
-import { NO_VERSION } from "../src/domain/view";
+import { NO_PHASE, NO_VERSION } from "../src/domain/view";
 import { memoryBlobs } from "../src/storage/blobs";
 import { App } from "../src/ui/App";
 
@@ -29,6 +29,8 @@ const vorschau = async (name: string) => {
   fs.writeFileSync(path.join(dir, name + ".html"), `<!doctype html><html lang="de" data-theme="light"><head><meta charset="utf-8"><link rel="stylesheet" href="${css}"></head><body>${document.body.innerHTML}</body></html>`);
 };
 const versionSet = () => $$(".filters .set").find((e) => e.getAttribute("aria-label") === "Version") ?? null;
+const phaseSet = () => $$(".filters .set").find((e) => e.getAttribute("aria-label") === "Phase") ?? null;
+const chips = (set: HTMLElement | null) => [...(set?.querySelectorAll(".chip") ?? [])].map((c) => c.textContent);
 const live = () => store.project!.reqs.filter((r) => !r.deletedAt);
 const feedbackFile = (j: unknown) => {
   const file = new File(["x"], "rueckmeldung.json");
@@ -51,7 +53,7 @@ describe("Filter nach Version", () => {
     await click(byText(".subbar .tab", "Alle Anforderungen"));
     const set = versionSet()!;
     expect([...set.querySelectorAll(".chip")].map((c) => c.textContent)).toEqual(["Alle", "v1.0", "v1.1", "Nicht eingeplant"]);
-    expect($$(".filters .set .tiny").map((e) => e.textContent)).toEqual(["Priorität", "Status", "Version"]);
+    expect($$(".filters .set .tiny").map((e) => e.textContent)).toEqual(["Priorität", "Status", "Version", "Phase"]);
     const [v1, v2] = store.project!.versions;
     expect($$(".row").length).toBe(live().length);
     await click(byText(".filters .chip", "v1.1"));
@@ -91,6 +93,73 @@ describe("Filter nach Version", () => {
     await click(byText(".prog.head", "Nicht eingeplant"));
     expect(store.ui.fVersion).toBe(NO_VERSION);
     await click(versionSet()!.querySelector(".chip")!);
+  });
+});
+
+describe("Filter nach Phase", () => {
+  it("zeigt die Phasen der gewählten Version, bei „Alle“ die aller Versionen mit Versionsnamen", async () => {
+    await click(byText(".subbar .tab", "Alle Anforderungen"));
+    const [v1, v2] = store.project!.versions;
+    const mit = (v: typeof v1) => v.phases.map((x) => v.name + " · " + x.name);
+    expect(chips(phaseSet())).toEqual(["Alle", ...mit(v1), ...mit(v2), "Ohne Phase"]);
+    // Version wählen: nur noch deren Phasen, ohne Versionsnamen
+    await click(byText(".filters .chip", "v1.0"));
+    expect(chips(phaseSet())).toEqual(["Alle", ...v1.phases.map((x) => x.name), "Ohne Phase"]);
+    const ph = v1.phases[1];
+    await click(byText(".filters .chip", ph.name));
+    await vorschau("filter-phase");
+    expect(store.ui.fPhase).toBe(ph.id);
+    expect($$(".row").length).toBe(live().filter((r) => r.phaseId === ph.id).length);
+    expect($$(".row").length).toBeGreaterThan(0);
+    // „Alle“ Versionen: die Phase bleibt gewählt
+    await click(versionSet()!.querySelector(".chip")!);
+    expect(store.ui.fPhase).toBe(ph.id);
+    expect(byText(".filters .chip.on", ph.name).textContent).toBe("v1.0 · " + ph.name);
+    // eine andere Version: die Phase passt nicht mehr und fällt weg
+    await click(byText(".filters .chip", "v1.1"));
+    expect(store.ui.fPhase).toBe("");
+    expect($$(".row").length).toBe(live().filter((r) => r.versionId === v2.id).length);
+    // bei „Nicht eingeplant“ gibt es keine Phasen
+    await click(byText(".filters .chip", "Nicht eingeplant"));
+    expect(phaseSet()).toBeNull();
+    await click(versionSet()!.querySelector(".chip")!);
+  });
+
+  it("„Ohne Phase“ zeigt eingeplante Anforderungen ohne Phase", async () => {
+    const r = live().find((x) => x.versionId)!;
+    const alt = r.phaseId;
+    await act(() => store.edit((p) => void (p.reqs.find((x) => x.id === r.id)!.phaseId = null)));
+    await click(byText(".filters .chip", "Ohne Phase"));
+    expect(store.ui.fPhase).toBe(NO_PHASE);
+    expect($$(".row").length).toBe(1);
+    expect($(".row")!.textContent).toContain(r.key);
+    await click(phaseSet()!.querySelector(".chip")!);
+    await act(() => store.edit((p) => void (p.reqs.find((x) => x.id === r.id)!.phaseId = alt)));
+  });
+
+  it("gilt nicht im Board", async () => {
+    await click(byText(".filters .chip", store.project!.versions[0].phases[0].name));
+    await click($$(".mainnav .navitem").find((e) => e.firstChild?.textContent === "Kundenfrontend")!);
+    await click(byText(".subbar .tab", "Board"));
+    expect(phaseSet()).toBeNull();
+    expect($$(".board .card").length).toBeGreaterThan(0);
+    await click(byText(".subbar .tab", "Liste"));
+    await click(phaseSet()!.querySelector(".chip")!);
+    await click($$(".mainnav .navitem").find((e) => e.firstChild?.textContent === "Gesamt")!);
+  });
+
+  it("führt aus der Übersicht in die nach Phase gefilterte Liste", async () => {
+    await click(byText(".subbar .tab", "Übersicht"));
+    const v = store.project!.versions[1];
+    // die erste Phasenzeile unter der Versionszeile
+    const kopf = $$(".prog.head").find((e) => e.querySelector(".cut")!.textContent === v.name)!;
+    await click(kopf.parentElement!.querySelector(".prog.sub")!);
+    expect([store.view, store.ui.fVersion, store.ui.selFe]).toEqual(["liste", v.id, null]);
+    expect(store.ui.fPhase).toBe(v.phases[0].id);
+    expect(byText(".filters .chip.on", v.phases[0].name)).toBeTruthy();
+    expect($$(".row").length).toBe(live().filter((r) => r.phaseId === v.phases[0].id).length);
+    await click(versionSet()!.querySelector(".chip")!);
+    await click(phaseSet()!.querySelector(".chip")!);
   });
 });
 

@@ -37,6 +37,8 @@ export interface Ui {
   fStatus: Status | "";
   /** eingeplante Version: "" = alle, NO_VERSION = nicht eingeplant */
   fVersion: string;
+  /** Phase: "" = alle, NO_PHASE = eingeplant, aber ohne Phase */
+  fPhase: string;
   gap: GapKey | null;
   sortKey: SortKey;
   sortDir: 1 | -1;
@@ -99,6 +101,7 @@ export class Store {
       fPrio: "",
       fStatus: "",
       fVersion: "",
+      fPhase: "",
       gap: null,
       sortKey: "key",
       sortDir: 1,
@@ -213,7 +216,7 @@ export class Store {
 
   selectProject(id: string | null) {
     this.savePrefs({ projectId: id });
-    this.set({ projectId: id, selFe: null, selMenu: null, selReq: null, selProc: null, selStep: null, selNote: null, boardVersion: null, gap: null, search: "", fPrio: "", fStatus: "", fVersion: "", report: null, reportFe: null, orderPhase: null, feedback: null, editMenu: null, editFe: null, colorMenu: null });
+    this.set({ projectId: id, selFe: null, selMenu: null, selReq: null, selProc: null, selStep: null, selNote: null, boardVersion: null, gap: null, search: "", fPrio: "", fStatus: "", fVersion: "", fPhase: "", report: null, reportFe: null, orderPhase: null, feedback: null, editMenu: null, editFe: null, colorMenu: null });
   }
   private addProject(p: Project) {
     this.projects = [...this.projects, p];
@@ -376,7 +379,7 @@ export class Store {
     this.edit((p) => {
       id = newReq(p, menu && p.menu.some((m) => m.id === menu) ? menu : null, this.ui.selFe).id;
     });
-    if (id) this.set({ selReq: id, gap: null, search: "", fPrio: "", fStatus: "", fVersion: "", view: GESAMT_ONLY.includes(this.view) ? "liste" : this.view });
+    if (id) this.set({ selReq: id, gap: null, search: "", fPrio: "", fStatus: "", fVersion: "", fPhase: "", view: GESAMT_ONLY.includes(this.view) ? "liste" : this.view });
   };
   move(reqId: string, versionId: string | null, phaseId: string | null) {
     this.edit((p) => moveReq(p, reqId, versionId, phaseId));

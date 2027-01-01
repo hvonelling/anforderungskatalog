@@ -5,7 +5,7 @@ import { clone, demoProject, mergeProject, normalizeProject, sameProject, stamp,
 import { applyFeedback, buildOrder, FEEDBACK_FORMAT, orderMarkdown, parseFeedback, previewFeedback, type Feedback, type FeedbackItem } from "../src/domain/order";
 import { completeRelease, discardRelease, nextReleaseName, releaseName, releaseNo, releasesOf, reserveRelease } from "../src/domain/release";
 import type { Project } from "../src/domain/types";
-import { filterReqs, menuIndex, NO_VERSION } from "../src/domain/view";
+import { filterReqs, menuIndex, NO_PHASE, NO_VERSION, overview } from "../src/domain/view";
 
 const req = (p: Project, key: string) => p.reqs.find((r) => r.key === key)!;
 const names = (p: Project) => p.releases.map((r) => [r.name, r.id, r.doneAt === null ? "offen" : "fertig"]);
@@ -196,5 +196,54 @@ describe("Filter nach Version", () => {
     // zusammen mit Status und Priorität
     const s = filterReqs(p, ix, { menuId: null, prio: "M", status: "open", search: "", gap: null, version: v1.id });
     expect(s.every((r) => r.versionId === v1.id && r.prio === "M" && r.status === "open")).toBe(true);
+  });
+});
+
+describe("Filter nach Phase", () => {
+  const keys = (p: Project, f: { version?: string; phase?: string; status?: "" | "open" }) =>
+    filterReqs(p, menuIndex(p), { menuId: null, prio: "", status: f.status ?? "", search: "", gap: null, version: f.version ?? "", phase: f.phase ?? "" })
+      .map((r) => r.key)
+      .sort();
+  const live = (p: Project) => p.reqs.filter((r) => !r.deletedAt);
+
+  it("zeigt die Anforderungen einer Phase, auch zusammen mit Version und Status", () => {
+    const { p } = setup();
+    const [v1, v2] = p.versions;
+    for (const v of p.versions)
+      for (const ph of v.phases) {
+        const soll = live(p).filter((r) => r.versionId === v.id && r.phaseId === ph.id).map((r) => r.key).sort();
+        expect(soll.length).toBeGreaterThan(0);
+        expect(keys(p, { phase: ph.id })).toEqual(soll);
+        // passt die Phase zur Version, ändert die Version nichts; sonst bleibt nichts übrig
+        expect(keys(p, { version: v.id, phase: ph.id })).toEqual(soll);
+        expect(keys(p, { version: (v === v1 ? v2 : v1).id, phase: ph.id })).toEqual([]);
+      }
+    // alle Phasen einer Version zusammen ergeben die Version
+    expect(v1.phases.flatMap((ph) => keys(p, { phase: ph.id })).sort()).toEqual(keys(p, { version: v1.id }));
+    // zusammen mit dem Status
+    const ph = v1.phases[0];
+    expect(keys(p, { phase: ph.id, status: "open" })).toEqual(live(p).filter((r) => r.phaseId === ph.id && r.status === "open").map((r) => r.key).sort());
+  });
+
+  it("„Ohne Phase“ zeigt eingeplante Anforderungen ohne gültige Phase; eine gelöschte Phase filtert nicht mehr", () => {
+    const { p } = setup();
+    const q = clone(p);
+    const [v1, v2] = q.versions;
+    const [a, b] = live(q).filter((r) => r.versionId === v1.id);
+    a.phaseId = null;
+    const weg = v2.phases[1];
+    v2.phases = v2.phases.filter((x) => x.id !== weg.id);
+    const verwaist = live(q).filter((r) => r.phaseId === weg.id).map((r) => r.key);
+    expect(verwaist.length).toBeGreaterThan(0);
+    expect(keys(q, { phase: NO_PHASE })).toEqual([a.key, ...verwaist].sort());
+    expect(keys(q, { version: v1.id, phase: NO_PHASE })).toEqual([a.key]);
+    // nicht eingeplante Anforderungen gehören nicht dazu
+    expect(keys(q, { phase: NO_PHASE }).some((k) => live(q).find((r) => r.key === k)!.versionId === null)).toBe(false);
+    // gelöschte Phase: kein Filter
+    expect(keys(q, { phase: weg.id })).toEqual(keys(q, {}));
+    expect(b.phaseId).not.toBeNull();
+    // die Übersicht nennt dieselbe Kennung für „Ohne Phase“
+    const o = overview(q);
+    expect(o.versions.find((v) => v.id === v1.id)!.phases.at(-1)).toMatchObject({ id: NO_PHASE, name: "Ohne Phase" });
   });
 });

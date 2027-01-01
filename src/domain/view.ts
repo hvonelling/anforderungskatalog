@@ -120,6 +120,8 @@ export function gapPred(p: Project, key: GapKey): (r: Req) => boolean {
 
 /** Wert des Versionsfilters für „nicht eingeplant“ (ohne Version oder mit gelöschter Version) */
 export const NO_VERSION = "__ohne";
+/** Wert des Phasenfilters für „ohne Phase“ (eingeplant, aber ohne Phase oder mit gelöschter Phase) */
+export const NO_PHASE = "__nophase";
 
 export interface Filters {
   /** null = alle Frontends */
@@ -129,6 +131,8 @@ export interface Filters {
   status: Status | "";
   /** eingeplante Version: "" = alle, NO_VERSION = nicht eingeplant, sonst Kennung der Version */
   version?: string;
+  /** Phase: "" = alle, NO_PHASE = eingeplant, aber ohne Phase, sonst Kennung der Phase */
+  phase?: string;
   search: string;
   gap: GapKey | null;
 }
@@ -142,6 +146,10 @@ export function filterReqs(p: Project, ix: MenuIndex, f: Filters): Req[] {
   // Eine inzwischen gelöschte Version filtert nicht mehr.
   const ver = f.version === NO_VERSION || (f.version && verIds.has(f.version)) ? f.version : "";
   const planned = (r: Req) => !!r.versionId && verIds.has(r.versionId);
+  const phasesOf = new Map(p.versions.map((v) => [v.id, new Set(v.phases.map((x) => x.id))]));
+  const hasPhase = (r: Req) => !!r.versionId && !!r.phaseId && !!phasesOf.get(r.versionId)?.has(r.phaseId);
+  // Eine inzwischen gelöschte Phase filtert ebenfalls nicht mehr.
+  const ph = f.phase === NO_PHASE || (f.phase && [...phasesOf.values()].some((x) => x.has(f.phase!))) ? f.phase : "";
   return liveReqs(p).filter(
     (r) =>
       (!fe || inFrontend(r, fe)) &&
@@ -149,6 +157,7 @@ export function filterReqs(p: Project, ix: MenuIndex, f: Filters): Req[] {
       (!f.prio || r.prio === f.prio) &&
       (!f.status || r.status === f.status) &&
       (!ver || (ver === NO_VERSION ? !planned(r) : r.versionId === ver)) &&
+      (!ph || (ph === NO_PHASE ? planned(r) && !hasPhase(r) : hasPhase(r) && r.phaseId === ph)) &&
       (!gap || gap(r)) &&
       (!q || (r.key + " " + r.title + " " + r.desc).toLowerCase().includes(q)),
   );
@@ -384,7 +393,7 @@ export function overview(p: Project): Overview {
       const inV = scope.filter((r) => r.versionId === v.id);
       const phases = v.phases.map((ph) => ({ id: ph.id, name: ph.name, p: progress(p, inV.filter((r) => r.phaseId === ph.id)) }));
       const orphan = inV.filter((r) => !v.phases.some((ph) => ph.id === r.phaseId));
-      if (orphan.length) phases.push({ id: "__nophase", name: "Ohne Phase", p: progress(p, orphan) });
+      if (orphan.length) phases.push({ id: NO_PHASE, name: "Ohne Phase", p: progress(p, orphan) });
       return { id: v.id, name: v.name, p: progress(p, inV), phases };
     }),
     unplanned: progress(p, scope.filter((r) => !r.versionId || !verIds.has(r.versionId))),

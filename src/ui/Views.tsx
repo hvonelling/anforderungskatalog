@@ -3,7 +3,7 @@
 import { useState } from "preact/hooks";
 import type { Store } from "../app/store";
 import { PRIO, PRIOS, STATUS, STATUSES, type PreType, type Project, type Req } from "../domain/types";
-import { boardColumns, GAPS, groupByMenu, liveReqs, NO_VERSION, overview, reqInfo, sortTable, tableHeaders, type MenuIndex, type Progress, type ReqInfo } from "../domain/view";
+import { boardColumns, GAPS, groupByMenu, liveReqs, NO_PHASE, NO_VERSION, overview, reqInfo, sortTable, tableHeaders, type MenuIndex, type Progress, type ReqInfo } from "../domain/view";
 import { processInfo } from "../domain/process";
 import { Check, Chip, PrioBadge, StatusDot, val } from "./parts";
 
@@ -105,12 +105,20 @@ export function Filters({ s, ix, count }: { s: Store; ix: MenuIndex; count: numb
         ))}
       </div>
       <VersionFilter s={s} />
+      <PhaseFilter s={s} />
     </div>
   );
 }
 
-/** Alle Anforderungen einer Version zeigen (aus der Übersicht). */
-const showVersion = (s: Store, version: string) => () => s.set({ selFe: null, selMenu: null, view: "liste", gap: null, fPrio: "", fStatus: "", fVersion: version, search: "" });
+/** Alle Anforderungen einer Version oder einer ihrer Phasen zeigen (aus der Übersicht). */
+const showVersion = (s: Store, version: string, phase = "") => () => s.set({ selFe: null, selMenu: null, view: "liste", gap: null, fPrio: "", fStatus: "", fVersion: version, fPhase: phase, search: "" });
+
+/** Version wählen. Die gewählte Phase bleibt, wenn sie zur neuen Version passt. */
+function pickVersion(s: Store, version: string) {
+  const ph = s.ui.fPhase;
+  const keep = version === "" ? true : version === NO_VERSION ? false : ph === NO_PHASE || !!s.project?.versions.find((v) => v.id === version)?.phases.some((x) => x.id === ph);
+  s.set({ fVersion: version, fPhase: keep ? ph : "" });
+}
 
 /** Filter nach eingeplanter Version. Im Board nicht, dort wählt man die Version oben. */
 function VersionFilter({ s }: { s: Store }) {
@@ -122,16 +130,51 @@ function VersionFilter({ s }: { s: Store }) {
       <span class="tiny dim" style="margin-right:4px">
         Version
       </span>
-      <Chip on={cur === ""} onClick={() => s.set({ fVersion: "" })}>
+      <Chip on={cur === ""} onClick={() => pickVersion(s, "")}>
         Alle
       </Chip>
       {versions.map((v) => (
-        <Chip key={v.id} mono on={cur === v.id} onClick={() => s.set({ fVersion: v.id })}>
+        <Chip key={v.id} mono on={cur === v.id} onClick={() => pickVersion(s, v.id)}>
           {v.name}
         </Chip>
       ))}
-      <Chip on={cur === NO_VERSION} onClick={() => s.set({ fVersion: NO_VERSION })} title="Ohne eingeplante Version">
+      <Chip on={cur === NO_VERSION} onClick={() => pickVersion(s, NO_VERSION)} title="Ohne eingeplante Version">
         Nicht eingeplant
+      </Chip>
+    </div>
+  );
+}
+
+/**
+ * Filter nach Phase: die Phasen der gewählten Version, bei „Alle“ die Phasen aller Versionen
+ * (mit dem Namen der Version davor, sobald es mehrere gibt). Nicht im Board und nicht bei „Nicht eingeplant“.
+ */
+function PhaseFilter({ s }: { s: Store }) {
+  const versions = s.project?.versions ?? [];
+  if (s.view === "board" || s.ui.fVersion === NO_VERSION) return null;
+  const ver = versions.find((v) => v.id === s.ui.fVersion) ?? null;
+  const shown = (ver ? [ver] : versions).filter((v) => v.phases.length);
+  if (!shown.length) return null;
+  const prefix = !ver && shown.length > 1;
+  const ph = s.ui.fPhase;
+  const cur = ph === NO_PHASE || shown.some((v) => v.phases.some((x) => x.id === ph)) ? ph : "";
+  return (
+    <div class="set" aria-label="Phase">
+      <span class="tiny dim" style="margin-right:4px">
+        Phase
+      </span>
+      <Chip on={cur === ""} onClick={() => s.set({ fPhase: "" })}>
+        Alle
+      </Chip>
+      {shown.flatMap((v) =>
+        v.phases.map((x) => (
+          <Chip key={x.id} on={cur === x.id} onClick={() => s.set({ fPhase: x.id })} title={v.name + " · " + x.name}>
+            {prefix ? v.name + " · " + x.name : x.name}
+          </Chip>
+        )),
+      )}
+      <Chip on={cur === NO_PHASE} onClick={() => s.set({ fPhase: NO_PHASE })} title="Eingeplant, aber keiner Phase zugeordnet">
+        Ohne Phase
       </Chip>
     </div>
   );
@@ -525,7 +568,7 @@ export function OverviewView({ s, p }: { s: Store; p: Project }) {
             <Legend />
           </div>
           {o.frontends.map((f) => (
-            <ProgRow key={f.id} name={f.name} g={f.p} onClick={() => s.set({ selFe: f.id, selMenu: null, view: "liste", gap: null, fPrio: "", fStatus: "", fVersion: "", search: "" })} />
+            <ProgRow key={f.id} name={f.name} g={f.p} onClick={() => s.set({ selFe: f.id, selMenu: null, view: "liste", gap: null, fPrio: "", fStatus: "", fVersion: "", fPhase: "", search: "" })} />
           ))}
           <div class="note" style="padding:10px 16px">
             Gezählt wird jede Anforderung in dem Frontend, in dem sie liegt. „Betrifft auch“ zählt hier nicht mit.
@@ -542,7 +585,7 @@ export function OverviewView({ s, p }: { s: Store; p: Project }) {
           <div key={v.id}>
             <ProgRow name={v.name} g={v.p} head onClick={showVersion(s, v.id)} />
             {v.phases.map((ph) => (
-              <ProgRow key={ph.id} name={ph.name} g={ph.p} sub />
+              <ProgRow key={ph.id} name={ph.name} g={ph.p} sub onClick={showVersion(s, v.id, ph.id)} />
             ))}
           </div>
         ))}
@@ -570,7 +613,7 @@ export function OverviewView({ s, p }: { s: Store; p: Project }) {
             type="button"
             class={"gap-row" + (g.count ? "" : " zero")}
             disabled={!g.count}
-            onClick={() => s.set({ gap: g.key, view: "liste", selFe: null, selMenu: null, fPrio: "", fStatus: "", fVersion: "", search: "" })}
+            onClick={() => s.set({ gap: g.key, view: "liste", selFe: null, selMenu: null, fPrio: "", fStatus: "", fVersion: "", fPhase: "", search: "" })}
           >
             <b class={g.count ? "warn" : ""}>{g.count}</b>
             <span>
